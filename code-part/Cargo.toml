@@ -4,3 +4,6 @@ version = "0.0.1-dev"
 edition = "2024"
 
 [dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
+#tui-textarea = { package = "tui-textarea-2", version = "0.14" }
