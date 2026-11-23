@@ -7,3 +7,4 @@ edition = "2024"
 ratatui = "0.30"
 crossterm = "0.29"
 #tui-textarea = { package = "tui-textarea-2", version = "0.14" }
+color-eyre = "0.6.5"
