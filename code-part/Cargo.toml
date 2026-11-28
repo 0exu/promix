@@ -2,9 +2,17 @@
 name = "promix"
 version = "0.0.1-dev"
 edition = "2024"
+authors = ["Mrinal Pramanick <mrinalpramanick@duck.com>"]
+license = "BSD 3-Clause"
 
 [dependencies]
 ratatui = "0.30"
 crossterm = "0.29"
 #tui-textarea = { package = "tui-textarea-2", version = "0.14" }
 color-eyre = "0.6.5"
+
+#[profile.release]
+#codegen-units = 1
+#lto = true
+#opt-level = "s"
+#strip = true
