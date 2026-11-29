@@ -1,3 +1,4 @@
+// Documentation will come after this part
 // Filesystem and input/output and path buffer is now getting integration...
 use std::fs;
 use std::path::PathBuf;
