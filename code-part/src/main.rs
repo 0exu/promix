@@ -17,22 +17,25 @@ fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
 
     let path = std::env::args().nth(1).map(PathBuf::from);
-    ratatui::run(|terminal| checkos(terminal, path))?;
+    ratatui::run(|terminal| promixengine(terminal, path))?;
     Ok(())
 }
 
-fn checkos(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Result<()> {
+fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Result<()> {
     let (text, mut status) = match &path {
         Some(p) => match fs::read_to_string(p) {
-            Ok(text) => (text, format!("Opened {}", p.display())),
+            Ok(text) => (text, format!("[Promix] Opened {}", p.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (String::new(), format!("New file: {}", p.display()))
+                (String::new(), format!("[Promix] New file: {}", p.display()))
             }
-            Err(e) => (String::new(), format!("Cloudn't open {}: {e}", p.display())),
+            Err(e) => (
+                String::new(),
+                format!("[Promix] Cloudn't open {}: {e}", p.display()),
+            ),
         },
         None => (
             String::new(),
-            "No file path. Usage: cargo run -- <file>".to_string(),
+            "No file path. Usage: promix <file>".to_string(),
         ),
     };
 
@@ -95,11 +98,12 @@ fn checkos(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Re
 
 fn save(path: &Option<PathBuf>, textarea: &TextArea) -> Result<String, String> {
     let Some(path) = path else {
-        return Err("No file path. Start with: cargo run -- <file>".to_string());
+        return Err("No file path. Start with: promix <file>".to_string());
     };
 
-    fs::write(path, textarea.lines().join("\n")).map_err(|e| format!("Save Failed: {e}"))?;
-    Ok(format!("Saved {}", path.display()))
+    fs::write(path, textarea.lines().join("\n"))
+        .map_err(|e| format!("[Promix][] Save Failed: {e}"))?;
+    Ok(format!("[Promix][] Saved {}", path.display()))
 }
 
 fn render(frame: &mut Frame, textarea: &TextArea, status: &str, confirm_quit: bool) {
