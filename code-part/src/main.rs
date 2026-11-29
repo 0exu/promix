@@ -4,9 +4,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use tui_textarea::TextArea;
 
@@ -40,11 +41,26 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     };
 
     let mut textarea = TextArea::from(text.lines());
+    // Without this line will not generate there
+    textarea.set_line_number_style(Style::default().fg(Color::Rgb(108, 112, 134)));
+    textarea.set_cursor_line_style(Style::default().bg(Color::Rgb(49, 50, 60)));
+
     let mut dirty = false;
     let mut confirm_quit = false;
+    let mut show_help = false;
 
     loop {
-        terminal.draw(|frame| render(frame, &textarea, &status, confirm_quit))?;
+        terminal.draw(|frame| {
+            render(
+                frame,
+                &textarea,
+                &path,
+                dirty,
+                &status,
+                confirm_quit,
+                show_help,
+            )
+        })?;
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
                 continue;
@@ -63,6 +79,20 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                     }
                     _ => {}
                 }
+                continue;
+            }
+            // ctrl + h for help menu
+            if show_help {
+                if key.code == KeyCode::Esc
+                    || (key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.code == KeyCode::Char('h'))
+                {
+                    show_help = false;
+                }
+                continue;
+            }
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('h') {
+                show_help = true;
                 continue;
             }
 
@@ -106,24 +136,148 @@ fn save(path: &Option<PathBuf>, textarea: &TextArea) -> Result<String, String> {
     Ok(format!("[Promix][] Saved {}", path.display()))
 }
 
-fn render(frame: &mut Frame, textarea: &TextArea, status: &str, confirm_quit: bool) {
+fn render(
+    frame: &mut Frame,
+    textarea: &TextArea,
+    path: &Option<PathBuf>,
+    dirty: bool,
+    status: &str,
+    confirm_quit: bool,
+    show_help: bool,
+) {
     let warning_height = if confirm_quit { 3 } else { 0 };
-    let [editor, warning_area, bar] = Layout::vertical([
+    let [editor_area, warning_area, bar_area] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(warning_height),
         Constraint::Length(1),
     ])
     .areas(frame.area());
 
-    frame.render_widget(textarea, editor);
-    frame.render_widget(Paragraph::new(status), bar);
+    // Rounded border
+    let editor_block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(88, 91, 112)));
+    let editor_inner = editor_block.inner(editor_area);
+
+    frame.render_widget(editor_block, editor_area);
+    frame.render_widget(textarea, editor_inner);
+    //frame.render_widget(Paragraph::new(status), bar);
 
     if confirm_quit {
         let warning = Paragraph::new(
-            "Unsaved changes!   y = save and quit   n = quit without saving   Esc = cancel",
+            "[Promix][❕][Unsaved changes]   y = save and quit   n = quit without saving   Esc = cancel",
         )
-        .block(Block::bordered().title("Warning"))
-        .style(Style::default().fg(Color::Red));
+        .block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Rgb(243, 139, 168)))
+                .title("Warning"),
+        )
+        .style(Style::default().fg(Color::Rgb(243, 139, 168)));
         frame.render_widget(warning, warning_area);
+    }
+    // Status bar properties
+    let bg = Color::Rgb(30, 30, 46);
+    let fg = Color::Rgb(205, 214, 244);
+    let dim = Color::Rgb(147, 153, 178);
+    let accent = Color::Rgb(137, 180, 250);
+    let yellow = Color::Rgb(249, 226, 175);
+
+    let filename = path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("[No name!]");
+    let (row, col) = textarea.cursor();
+    let cursor_text = format!("Ln {}, Col {}", row + 1, col + 1);
+    //let hint_text = " Ctrl+s -> Save   Ctrl+q -> Quit";
+    let right_width = cursor_text.len() as u16;
+
+    let [left_area, right_area] =
+        Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(bar_area);
+    let mut left_spans = vec![
+        Span::styled(
+            " PROMIX  ",
+            Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
+        ),
+        Span::styled(format!(" {filename} "), Style::default().fg(fg).bg(bg)),
+    ];
+
+    if dirty {
+        left_spans.push(Span::styled("🌿", Style::default().fg(yellow).bg(bg)));
+    }
+    if !status.is_empty() {
+        left_spans.push(Span::styled(
+            format!(" {status} "),
+            Style::default().fg(dim).bg(bg),
+        ));
+    }
+
+    if show_help {
+        let popup_area = centered_rect(44, 7, frame.area());
+        frame.render_widget(Clear, popup_area);
+
+        let key_style = Style::default().fg(accent).bg(bg);
+        let text_style = Style::default().fg(fg).bg(bg);
+        let help_lines = vec![
+            Line::from(vec![
+                Span::styled(" Ctrl + h ", key_style),
+                Span::styled(" Open the help menu", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" Ctrl + s ", key_style),
+                Span::styled(" Save written file ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" Ctrl + q ", key_style),
+                Span::styled(" Quiting promix ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" Esc ", key_style),
+                Span::styled(" Close help/cancel ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" y / n ", key_style),
+                Span::styled(" Save / Discard on quit ", text_style),
+            ]),
+        ];
+
+        // help window
+        let help = Paragraph::new(help_lines)
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Double)
+                    .border_style(Style::default().fg(accent))
+                    .title(" Keybindings "),
+            )
+            .style(Style::default().bg(bg));
+        frame.render_widget(help, popup_area);
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(left_spans)).style(Style::default().bg(bg)),
+        left_area,
+    );
+
+    let right_line = Line::from(vec![Span::styled(
+        cursor_text,
+        Style::default().fg(accent).bg(bg),
+    )]);
+
+    frame.render_widget(
+        Paragraph::new(right_line)
+            .alignment(Alignment::Right)
+            .style(Style::default().bg(bg)),
+        right_area,
+    );
+}
+
+fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "promix"
-version = "0.1.0-dev"
+version = "0.1.0-alpha"
 edition = "2024"
 authors = ["Mrinal Pramanick <mrinalpramanick@duck.com>"]
 license = "BSD 3-Clause"

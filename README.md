@@ -28,7 +28,9 @@ cargo build
 ```
 > Phase going on
 
-[ ] Line number and mouse click to jump on line
+[ ] Fzf or (that kind of thing) for opening file & other helpfull keybind
+
+[x] Line number and status bar added
 
 [x] Basic Editing functions 
 
