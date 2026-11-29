@@ -1042,6 +1042,7 @@ dependencies = [
  "color-eyre",
  "crossterm",
  "ratatui",
+ "tui-textarea-2",
 ]
 
 [[package]]
@@ -1650,6 +1651,20 @@ dependencies = [
  "sharded-slab",
  "thread_local",
  "tracing-core",
+]
+
+[[package]]
+name = "tui-textarea-2"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d351ca8b305cd07f07e206ed020ddeeb28869ad7e728298dbbc664393a10d3f3"
+dependencies = [
+ "crossterm",
+ "portable-atomic",
+ "ratatui-core",
+ "ratatui-widgets",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

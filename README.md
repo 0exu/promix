@@ -28,7 +28,9 @@ cargo build
 ```
 > Phase going on
 
-[ ] Editing functions 
+[ ] Line number and mouse click to jump on line
+
+[x] Basic Editing functions 
 
 [x] Ratatui frame added
 
