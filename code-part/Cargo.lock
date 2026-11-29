@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "promix"
-version = "0.0.1-dev"
+version = "0.1.0-dev"
 dependencies = [
  "color-eyre",
  "crossterm",
