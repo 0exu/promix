@@ -29,7 +29,9 @@ cargo build
 > Phase going on
 
 [ ] Editing functions 
+
 [x] Ratatui frame added
+
 [x] os check
 
 > Future implementations
