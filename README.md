@@ -45,4 +45,8 @@ cargo build
 5. Tree sitter
 
 ---
+> Asciinema view preview place
+
+![Video.cast](https://asciinema.org/a/Ru7cvbAeJo8ylMFF)
+---
 [x] Open for contribution. Only one rule is there don't use AI to push or write your code. 
