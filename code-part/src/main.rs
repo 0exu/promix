@@ -25,18 +25,18 @@ fn main() -> color_eyre::Result<()> {
 fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Result<()> {
     let (text, mut status) = match &path {
         Some(p) => match fs::read_to_string(p) {
-            Ok(text) => (text, format!("[Promix] Opened {}", p.display())),
+            Ok(text) => (text, format!("[OPENED][➤  {}", p.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (String::new(), format!("[Promix] New file: {}", p.display()))
+                (String::new(), format!("[➤] {}", p.display())) // Showing new file name 
             }
             Err(e) => (
                 String::new(),
-                format!("[Promix] Cloudn't open {}: {e}", p.display()),
+                format!("[CAN'T OPEN][➤ {}: {e}", p.display()),
             ),
         },
         None => (
             String::new(),
-            "No file path. Usage: promix <file>".to_string(),
+            "[USAGE][➤ promix <new/path of that file>".to_string(),
         ),
     };
 
@@ -128,12 +128,12 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
 
 fn save(path: &Option<PathBuf>, textarea: &TextArea) -> Result<String, String> {
     let Some(path) = path else {
-        return Err("No file path. Start with: promix <file>".to_string());
+        return Err("[USAGE][➤ promix <new/path of that file>".to_string());
     };
 
     fs::write(path, textarea.lines().join("\n"))
-        .map_err(|e| format!("[Promix][] Save Failed: {e}"))?;
-    Ok(format!("[Promix][] Saved {}", path.display()))
+        .map_err(|e| format!("[PROMIX][➤ Save Failed: {e}"))?;
+    Ok(format!("[PROMIX][➤ Saved {}", path.display()))
 }
 
 fn render(
@@ -145,13 +145,10 @@ fn render(
     confirm_quit: bool,
     show_help: bool,
 ) {
-    let warning_height = if confirm_quit { 3 } else { 0 };
-    let [editor_area, warning_area, bar_area] = Layout::vertical([
-        Constraint::Min(1),
-        Constraint::Length(warning_height),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
+    //warning block
+    //let warning_height = if confirm_quit { 3 } else { 0 };
+    let [editor_area, bar_area] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
 
     // Rounded border
     let editor_block = Block::bordered()
@@ -164,18 +161,43 @@ fn render(
     //frame.render_widget(Paragraph::new(status), bar);
 
     if confirm_quit {
-        let warning = Paragraph::new(
-            "[Promix][❕][Unsaved changes]   y = save and quit   n = quit without saving   Esc = cancel",
-        )
-        .block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(Color::Rgb(243, 139, 168)))
-                .title("Warning"),
-        )
-        .style(Style::default().fg(Color::Rgb(243, 139, 168)));
-        frame.render_widget(warning, warning_area);
+        let bg = Color::Rgb(30, 30, 46);
+        let fg = Color::Rgb(205, 214, 244);
+
+        let popup_area = centered_rect(35, 8, frame.area());
+        frame.render_widget(Clear, popup_area);
+        let key_style = Style::default().fg(Color::Rgb(243, 139, 168)).bg(bg);
+        let text_style = Style::default().fg(fg).bg(bg);
+
+        let warning_lines = vec![
+            Line::from(""),
+            Line::from(Span::styled("          [☔][UNSAVED] ", key_style)),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [y][➤ ", key_style),
+                Span::styled("   Save & quit ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [n][➤ ", key_style),
+                Span::styled("   Quit without saving ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [ESC][➤ ", key_style),
+                Span::styled(" Cancle  ", text_style),
+            ]),
+        ];
+
+        let warning = Paragraph::new(warning_lines)
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(Color::Rgb(243, 139, 168)))
+                    .title("][WARNING]["),
+            )
+            .style(Style::default().bg(bg));
+        frame.render_widget(warning, popup_area);
     }
+
     // Status bar properties
     let bg = Color::Rgb(30, 30, 46);
     let fg = Color::Rgb(205, 214, 244);
@@ -183,7 +205,7 @@ fn render(
     let accent = Color::Rgb(137, 180, 250);
     let yellow = Color::Rgb(249, 226, 175);
 
-    let filename = path
+    let _filename = path
         .as_ref()
         .and_then(|p| p.file_name())
         .and_then(|name| name.to_str())
@@ -197,14 +219,14 @@ fn render(
         Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(bar_area);
     let mut left_spans = vec![
         Span::styled(
-            " PROMIX  ",
+            " [PROMIX][☯] ",
             Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
         ),
-        Span::styled(format!(" {filename} "), Style::default().fg(fg).bg(bg)),
+        //Span::styled(format!(" {filename} "), Style::default().fg(fg).bg(bg)),
     ];
 
     if dirty {
-        left_spans.push(Span::styled("🌿", Style::default().fg(yellow).bg(bg)));
+        left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
     }
     if !status.is_empty() {
         left_spans.push(Span::styled(
@@ -234,11 +256,11 @@ fn render(
             ]),
             Line::from(vec![
                 Span::styled(" Esc ", key_style),
-                Span::styled(" Close help/cancel ", text_style),
+                Span::styled("      Close help/cancel ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" y / n ", key_style),
-                Span::styled(" Save / Discard on quit ", text_style),
+                Span::styled("    Save / Discard on quit ", text_style),
             ]),
         ];
 
@@ -246,9 +268,9 @@ fn render(
         let help = Paragraph::new(help_lines)
             .block(
                 Block::bordered()
-                    .border_type(BorderType::Double)
+                    .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(accent))
-                    .title(" Keybindings "),
+                    .title("][KEYBINDINGS]["),
             )
             .style(Style::default().bg(bg));
         frame.render_widget(help, popup_area);
