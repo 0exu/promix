@@ -1,18 +1,38 @@
 // Documentation will come after this part
 // Filesystem and input/output and path buffer is now getting integration...
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+//use arboard::Clipboard;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use ratatui::crossterm::execute;
+use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
-use tui_textarea::TextArea;
+use tui_textarea::{CursorMove, Scrolling, TextArea};
 
 //included chech_os fun from check_os/checkos.rs
 //mod check_os;
+struct TerminalFeatures;
+
+impl TerminalFeatures {
+    fn enable() -> io::Result<Self> {
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for TerminalFeatures {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+    }
+}
 
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
@@ -22,7 +42,13 @@ fn main() -> color_eyre::Result<()> {
     Ok(())
 }
 
+fn normalize_paste(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Result<()> {
+    let _terminal_features = TerminalFeatures::enable()?;
+
     let (text, mut status) = match &path {
         Some(p) => match fs::read_to_string(p) {
             Ok(text) => (text, format!("[OPENED][➤  {}", p.display())),
@@ -48,6 +74,8 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     let mut dirty = false;
     let mut confirm_quit = false;
     let mut show_help = false;
+    let mut mouse_anchor: Option<(usize, usize)> = None;
+    let mut clipboard = arboard::Clipboard::new().ok();
 
     loop {
         terminal.draw(|frame| {
@@ -61,67 +89,148 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 show_help,
             )
         })?;
-        if let Event::Key(key) = event::read()? {
-            if key.kind != KeyEventKind::Press {
-                continue;
+
+        match event::read()? {
+            Event::Key(key) => {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                //Now y/n & esc are added
+                if confirm_quit {
+                    match key.code {
+                        KeyCode::Char('y') | KeyCode::Char('Y') => match save(&path, &textarea) {
+                            Ok(_) => break Ok(()),            //saved successfylly
+                            Err(message) => status = message, //failed stay open
+                        },
+                        KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()), //Discard changes
+                        KeyCode::Esc => {
+                            confirm_quit = false;
+                            status = "Quit canclled".to_string();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                // ctrl + h for help menu
+                if show_help {
+                    if key.code == KeyCode::Esc
+                        || (key.modifiers.contains(KeyModifiers::CONTROL)
+                            && key.code == KeyCode::Char('h'))
+                    {
+                        show_help = false;
+                    }
+                    continue;
+                }
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('h') {
+                    show_help = true;
+                    continue;
+                }
+
+                // Ctrl + q handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
+                    if dirty {
+                        confirm_quit = true; //grace quit
+                    } else {
+                        break Ok(()); //Nothing unsaved mode so normal quit
+                    }
+                    continue;
+                }
+
+                // Ctrl + s handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
+                    match save(&path, &textarea) {
+                        Ok(message) => {
+                            status = message;
+                            dirty = false;
+                        }
+                        Err(message) => status = message,
+                    }
+                    continue;
+                }
+
+                //Ctrl + a: select all
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a') {
+                    textarea.select_all();
+                    continue;
+                }
+
+                //ctrl + c handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+                    if textarea.is_selecting() {
+                        textarea.copy();
+                        if let Some(clipboard) = clipboard.as_mut() {
+                            let _ = clipboard.set_text(textarea.yank_text());
+                        }
+                    }
+                    continue;
+                }
+
+                //ctrl+v handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('v') {
+                    if let Some(clipboard) = clipboard.as_mut() {
+                        if let Ok(text) = clipboard.get_text() {
+                            if textarea.insert_str(normalize_paste(&text)) {
+                                dirty = true;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // dirty file marker..
+                if textarea.input(key) {
+                    dirty = true;
+                }
             }
-            //Now y/n & esc are added
-            if confirm_quit {
-                match key.code {
-                    KeyCode::Char('y') | KeyCode::Char('Y') => match save(&path, &textarea) {
-                        Ok(_) => break Ok(()),            //saved successfylly
-                        Err(message) => status = message, //failed stay open
-                    },
-                    KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()), //Discard changes
-                    KeyCode::Esc => {
-                        confirm_quit = false;
-                        status = "Quit canclled".to_string();
+            Event::Paste(text) => {
+                if !confirm_quit && !show_help && textarea.insert_str(normalize_paste(&text)) {
+                    dirty = true;
+                }
+            }
+            Event::Mouse(mouse) => {
+                if confirm_quit || show_help {
+                    continue;
+                }
+                let position = Position::new(mouse.column, mouse.row);
+                match mouse.kind {
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        if let Some((row, col)) = textarea.cursor_at_position(position) {
+                            textarea.cancel_selection();
+                            textarea.move_cursor(CursorMove::Jump(row as u16, col as u16));
+                            mouse_anchor = Some((row, col));
+                        } else {
+                            mouse_anchor = None;
+                        }
+                    }
+                    MouseEventKind::Drag(MouseButton::Left) => {
+                        if let (Some(anchor), Some((row, col))) =
+                            (mouse_anchor, textarea.cursor_at_position(position))
+                        {
+                            textarea
+                                .move_cursor(CursorMove::Jump(anchor.0 as u16, anchor.1 as u16));
+                            textarea.start_selection();
+                            textarea.move_cursor(CursorMove::Jump(row as u16, col as u16));
+                        }
+                    }
+                    MouseEventKind::Up(MouseButton::Left) => mouse_anchor = None,
+                    // scrolling feature vertical
+                    MouseEventKind::ScrollUp => {
+                        textarea.scroll(Scrolling::Delta { rows: -1, cols: 0 });
+                    }
+                    MouseEventKind::ScrollDown => {
+                        textarea.scroll(Scrolling::Delta { rows: 1, cols: 0 });
+                    }
+                    // scrolling feature horizontal
+                    MouseEventKind::ScrollLeft => {
+                        textarea.scroll(Scrolling::Delta { rows: 0, cols: -3 });
+                    }
+                    MouseEventKind::ScrollRight => {
+                        textarea.scroll(Scrolling::Delta { rows: 0, cols: 3 });
                     }
                     _ => {}
                 }
-                continue;
             }
-            // ctrl + h for help menu
-            if show_help {
-                if key.code == KeyCode::Esc
-                    || (key.modifiers.contains(KeyModifiers::CONTROL)
-                        && key.code == KeyCode::Char('h'))
-                {
-                    show_help = false;
-                }
-                continue;
-            }
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('h') {
-                show_help = true;
-                continue;
-            }
-
-            // Ctrl + q handler
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
-                if dirty {
-                    confirm_quit = true; //grace quit
-                } else {
-                    break Ok(()); //Nothing unsaved mode so normal quit
-                }
-                continue;
-            }
-
-            // Ctrl + s handler
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
-                match save(&path, &textarea) {
-                    Ok(message) => {
-                        status = message;
-                        dirty = false;
-                    }
-                    Err(message) => status = message,
-                }
-                continue;
-            }
-
-            // dirty file marker..
-            if textarea.input(key) {
-                dirty = true;
-            }
+            _ => {}
         }
     }
 }
@@ -236,30 +345,44 @@ fn render(
     }
 
     if show_help {
-        let popup_area = centered_rect(44, 7, frame.area());
+        let popup_area = centered_rect(45, 13, frame.area());
         frame.render_widget(Clear, popup_area);
 
         let key_style = Style::default().fg(accent).bg(bg);
         let text_style = Style::default().fg(fg).bg(bg);
         let help_lines = vec![
+            Line::from(""),
             Line::from(vec![
-                Span::styled(" Ctrl + h ", key_style),
+                Span::styled(" [Ctrl + h][➤ ", key_style),
                 Span::styled(" Open the help menu", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" Ctrl + s ", key_style),
+                Span::styled(" [Ctrl + s][➤ ", key_style),
                 Span::styled(" Save written file ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" Ctrl + q ", key_style),
+                Span::styled(" [Ctrl + q][➤ ", key_style),
                 Span::styled(" Quiting promix ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" Esc ", key_style),
+                Span::styled(" [Ctrl + a][➤ ", key_style),
+                Span::styled(" Select all ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + c][➤ ", key_style),
+                Span::styled(" Copy selection (clipboard)", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + v][➤ ", key_style),
+                Span::styled(" Paste selection (clipboard)", text_style),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [Esc][➤ ", key_style),
                 Span::styled("      Close help/cancel ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" y / n ", key_style),
+                Span::styled(" [y / n][➤ ", key_style),
                 Span::styled("    Save / Discard on quit ", text_style),
             ]),
         ];

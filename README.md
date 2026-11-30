@@ -26,9 +26,19 @@ cd promix/code-part/
 ```bash
 cargo build
 ```
+---
+
 > Phase going on
 
-[ ] Fzf or (that kind of thing) for opening file & other helpfull keybind
+[ ] Undo, redo, syntax highlighting, lsp
+
+[x] cursor selection fix  
+
+[x] Help Section update, scrolling fix (vertical & horizontal) 
+
+[x] Copy, paste to & from clipboard
+
+[x] Select all, cursor movement
 
 [x] Line number and status bar added
 
@@ -47,6 +57,7 @@ cargo build
 5. Tree sitter
 
 ---
+
 > Asciinema view preview place
 
 [![asciicast](https://asciinema.org)](https://asciinema.org/a/Ru7cvbAeJo8ylMFF)
