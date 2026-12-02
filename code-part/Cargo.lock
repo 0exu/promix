@@ -1168,7 +1168,7 @@ dependencies = [
 
 [[package]]
 name = "promix"
-version = "0.1.6-alpha"
+version = "0.1.8-alpha"
 dependencies = [
  "arboard",
  "base64",

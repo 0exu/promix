@@ -42,6 +42,10 @@ cargo build --release --offline
 
 [ ] Find & replace; fzf like file opener
 
+[x] One 12 hour clock added to right corner of status bar
+
+[x] Undo history fixed, UI polishment and auto expiring status messages
+
 [x] Jumpt to specific line & copy, paste bug without clipboard fix
 
 [x] cursor selection fix  
