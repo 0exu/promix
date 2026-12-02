@@ -7,10 +7,14 @@
 
 > Recnet & first builds
 
-1. Line numbers
-2. One status bar
+1. ~~Line numbers~~
+2. ~~One status bar~~
 3. Eazy contorl/keymap 
 4. Auto pairs and auto intedent for (), {}, [], "", ''
+5. ~~Clock on status bar~~
+6. ~~TUI ~~
+7. ~~copy, paste, undo, redo~~
+8. ~~select all~~
 
 - We gonna provide the binary and source code both. 
 - Setup Steps be like
@@ -35,7 +39,16 @@ cargo build --offline
 ```bash
 cargo build --release --offline
 ```
+---
  
+> Future implementations
+
+1. Autosuggestion
+2. Custom themeing
+3. Session holder
+4. Fuzzy finder, regex finder
+5. Tree sitter
+
 ---
 
 > Phase going on
@@ -63,14 +76,6 @@ cargo build --release --offline
 [x] Ratatui frame added
 
 [x] os check
-
-> Future implementations
-
-1. Autosuggestion
-2. Custom themeing
-3. Session holder
-4. Fuzzy finder, regex finder
-5. Tree sitter
 
 ---
 [x] Open for contribution. Only one rule is there don't use AI to push or write your code. 
