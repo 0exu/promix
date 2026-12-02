@@ -23,7 +23,7 @@ use tui_textarea::{CursorMove, Scrolling, TextArea};
 // helpers of timer in status bar
 fn _current_clock_sort() -> String {
     let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
-    format!("⌛︎ [{:02}:{:02}]", now.hour(), now.minute())
+    format!("[{:02}:{:02}]", now.hour(), now.minute())
 }
 
 fn current_clock_long() -> String {
@@ -31,7 +31,7 @@ fn current_clock_long() -> String {
     let hour = now.hour();
     let hour12 = if hour % 12 == 0 { 12 } else { hour % 12 };
     let suffix = if hour < 12 { "AM" } else { "PM" };
-    format!("⌛︎ [{:02}:{:02} {}]", hour12, now.minute(), suffix)
+    format!("[{:02}:{:02} {}]", hour12, now.minute(), suffix)
 }
 
 fn time_until_next_minute() -> Duration {
@@ -503,7 +503,14 @@ fn render(
     let (row, col) = textarea.cursor();
     let clock = current_clock_long();
     let cursor_text = format!("[LN ➤ {}][COL ➤ {}]", row + 1, col + 1);
-    let right_width = (cursor_text.chars().count() + 2 + clock.chars().count()) as u16;
+
+    // right side of status bar bug fix
+    let right_line = Line::from(vec![
+        Span::styled(cursor_text, Style::default().fg(accent).bg(bg)),
+        Span::styled(format!(" {clock} "), Style::default().fg(accent).bg(bg)),
+    ]);
+
+    let right_width = (right_line.width() as u16).min(bar_area.width);
 
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(bar_area);
@@ -606,10 +613,10 @@ fn render(
         left_area,
     );
 
-    let right_line = Line::from(vec![
-        Span::styled(cursor_text, Style::default().fg(accent).bg(bg)),
-        Span::styled(format!(" {clock} "), Style::default().fg(accent).bg(bg)),
-    ]);
+    //let right_line = Line::from(vec![
+    //    Span::styled(cursor_text, Style::default().fg(accent).bg(bg)),
+    //    Span::styled(format!(" {clock} "), Style::default().fg(accent).bg(bg)),
+    //]);
 
     frame.render_widget(
         Paragraph::new(right_line)
