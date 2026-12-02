@@ -1,10 +1,11 @@
-// Documentation will come after this part
 // Filesystem and input/output and path buffer is now getting integration...
+use base64::Engine as _;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::PathBuf;
 
-//use arboard::Clipboard;
+// main libraries for total engine
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -17,8 +18,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use tui_textarea::{CursorMove, Scrolling, TextArea};
 
-//included chech_os fun from check_os/checkos.rs
-//mod check_os;
+// New structure for clipboard & cursor event handle
 struct TerminalFeatures;
 
 impl TerminalFeatures {
@@ -34,6 +34,7 @@ impl Drop for TerminalFeatures {
     }
 }
 
+// main starting is here
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
 
@@ -42,13 +43,31 @@ fn main() -> color_eyre::Result<()> {
     Ok(())
 }
 
+// paste cpu load handler
 fn normalize_paste(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+// handling the clipboard bug
+fn copy_to_system(text: &str, clip: Option<&mut arboard::Clipboard>) {
+    if let Some(cb) = clip {
+        if cb.set_text(text).is_ok() {
+            return;
+        }
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+    if b64.len() <= 100_000 {
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\x1b]52;c;{b64}\x07");
+        let _ = out.flush();
+    }
+}
+
+// text editing engine of promix
 fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::io::Result<()> {
     let _terminal_features = TerminalFeatures::enable()?;
 
+    // File path handler
     let (text, mut status) = match &path {
         Some(p) => match fs::read_to_string(p) {
             Ok(text) => (text, format!("[OPENED][➤  {}", p.display())),
@@ -74,6 +93,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     let mut dirty = false;
     let mut confirm_quit = false;
     let mut show_help = false;
+    let mut jump_input: Option<String> = None;
     let mut mouse_anchor: Option<(usize, usize)> = None;
     let mut clipboard = arboard::Clipboard::new().ok();
 
@@ -87,6 +107,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 &status,
                 confirm_quit,
                 show_help,
+                jump_input.as_deref(),
             )
         })?;
 
@@ -95,6 +116,49 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if key.kind != KeyEventKind::Press {
                     continue;
                 }
+
+                // Jump on line no function
+                if jump_input.is_some() {
+                    match key.code {
+                        KeyCode::Enter => {
+                            let input = jump_input.take().unwrap_or_default();
+                            let total = textarea.lines().len();
+                            match input.parse::<usize>() {
+                                Ok(n) if (1..=total).contains(&n) => {
+                                    let row = (n - 1).min(u16::MAX as usize) as u16;
+                                    textarea.move_cursor(CursorMove::Jump(row, 0));
+                                    status = format!("[JUMPED-ON][➤ {n}]");
+                                }
+                                _ => {
+                                    status = if input.is_empty() {
+                                        format!("[INVALID][➤ 1-{total}]")
+                                    } else {
+                                        format!("[INVALID-LINE][➤ No line {input} (1-{total})]")
+                                    };
+                                }
+                            }
+                        }
+                        KeyCode::Esc => {
+                            jump_input = None;
+                            status = "[CANCELED][➤ Jump to line]".to_string();
+                        }
+                        KeyCode::Backspace => {
+                            if let Some(buf) = jump_input.as_mut() {
+                                buf.pop();
+                            }
+                        }
+                        KeyCode::Char(c) if c.is_ascii_digit() => {
+                            if let Some(buf) = jump_input.as_mut() {
+                                if buf.len() < 9 {
+                                    buf.push(c);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 //Now y/n & esc are added
                 if confirm_quit {
                     match key.code {
@@ -111,6 +175,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                     }
                     continue;
                 }
+
                 // ctrl + h for help menu
                 if show_help {
                     if key.code == KeyCode::Esc
@@ -123,6 +188,12 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 }
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('h') {
                     show_help = true;
+                    continue;
+                }
+
+                // Ctrl + j handler: ask for a line number on the status bar
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('j') {
+                    jump_input = Some(String::new());
                     continue;
                 }
 
@@ -158,9 +229,8 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
                     if textarea.is_selecting() {
                         textarea.copy();
-                        if let Some(clipboard) = clipboard.as_mut() {
-                            let _ = clipboard.set_text(textarea.yank_text());
-                        }
+                        copy_to_system(&textarea.yank_text(), clipboard.as_mut());
+                        status = "[COPIED]".into();
                     }
                     continue;
                 }
@@ -177,18 +247,48 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                     continue;
                 }
 
+                // ctrl + z handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('z') {
+                    if textarea.undo() {
+                        dirty = true;
+                        status = "[UNDO][➤ Change reverted".to_string();
+                    } else {
+                        status = "[UNDO][➤ Nothing to undo".to_string();
+                    }
+                    continue;
+                }
+
+                // ctrl + r handler
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+                    if textarea.redo() {
+                        dirty = true;
+                        status = "[REDO][➤ Change re-applied".to_string();
+                    } else {
+                        status = "[REDO][➤ Nothing to redo".to_string();
+                    }
+                    continue;
+                }
+
                 // dirty file marker..
                 if textarea.input(key) {
                     dirty = true;
                 }
             }
+
+            // paste past and line jump event holder
             Event::Paste(text) => {
-                if !confirm_quit && !show_help && textarea.insert_str(normalize_paste(&text)) {
+                if !confirm_quit
+                    && !show_help
+                    && jump_input.is_none()
+                    && textarea.insert_str(normalize_paste(&text))
+                {
                     dirty = true;
                 }
             }
+
+            // Mouse/cursor event handler
             Event::Mouse(mouse) => {
-                if confirm_quit || show_help {
+                if confirm_quit || show_help || jump_input.is_some() {
                     continue;
                 }
                 let position = Position::new(mouse.column, mouse.row);
@@ -235,6 +335,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     }
 }
 
+// file save and error holder
 fn save(path: &Option<PathBuf>, textarea: &TextArea) -> Result<String, String> {
     let Some(path) = path else {
         return Err("[USAGE][➤ promix <new/path of that file>".to_string());
@@ -245,6 +346,7 @@ fn save(path: &Option<PathBuf>, textarea: &TextArea) -> Result<String, String> {
     Ok(format!("[PROMIX][➤ Saved {}", path.display()))
 }
 
+// ui and render holder area
 fn render(
     frame: &mut Frame,
     textarea: &TextArea,
@@ -253,13 +355,13 @@ fn render(
     status: &str,
     confirm_quit: bool,
     show_help: bool,
+    jump_input: Option<&str>,
 ) {
     //warning block
-    //let warning_height = if confirm_quit { 3 } else { 0 };
     let [editor_area, bar_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
 
-    // Rounded border
+    // Rounded border for main window
     let editor_block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::Rgb(88, 91, 112)));
@@ -267,8 +369,8 @@ fn render(
 
     frame.render_widget(editor_block, editor_area);
     frame.render_widget(textarea, editor_inner);
-    //frame.render_widget(Paragraph::new(status), bar);
 
+    // Quit confirmation window holder
     if confirm_quit {
         let bg = Color::Rgb(30, 30, 46);
         let fg = Color::Rgb(205, 214, 244);
@@ -296,6 +398,7 @@ fn render(
             ]),
         ];
 
+        // warning window holder
         let warning = Paragraph::new(warning_lines)
             .block(
                 Block::bordered()
@@ -307,7 +410,7 @@ fn render(
         frame.render_widget(warning, popup_area);
     }
 
-    // Status bar properties
+    // Status bar color properties
     let bg = Color::Rgb(30, 30, 46);
     let fg = Color::Rgb(205, 214, 244);
     let dim = Color::Rgb(147, 153, 178);
@@ -321,7 +424,6 @@ fn render(
         .unwrap_or("[No name!]");
     let (row, col) = textarea.cursor();
     let cursor_text = format!("Ln {}, Col {}", row + 1, col + 1);
-    //let hint_text = " Ctrl+s -> Save   Ctrl+q -> Quit";
     let right_width = cursor_text.len() as u16;
 
     let [left_area, right_area] =
@@ -337,13 +439,20 @@ fn render(
     if dirty {
         left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
     }
-    if !status.is_empty() {
+
+    if let Some(input) = jump_input {
+        left_spans.push(Span::styled(
+            format!(" [JUMP TO][➤ (1-{}): {input}█", textarea.lines().len()),
+            Style::default().fg(yellow).bg(bg),
+        ));
+    } else if !status.is_empty() {
         left_spans.push(Span::styled(
             format!(" {status} "),
             Style::default().fg(dim).bg(bg),
         ));
     }
 
+    // show help inner menu holder
     if show_help {
         let popup_area = centered_rect(45, 13, frame.area());
         frame.render_widget(Clear, popup_area);
@@ -369,12 +478,24 @@ fn render(
                 Span::styled(" Select all ", text_style),
             ]),
             Line::from(vec![
+                Span::styled(" [Ctrl + j][➤ ", key_style),
+                Span::styled(" Jump to line number ", text_style),
+            ]),
+            Line::from(vec![
                 Span::styled(" [Ctrl + c][➤ ", key_style),
                 Span::styled(" Copy selection (clipboard)", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + v][➤ ", key_style),
                 Span::styled(" Paste selection (clipboard)", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + z][➤ ", key_style),
+                Span::styled(" Undo changes", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + r][➤ ", key_style),
+                Span::styled(" Redo changes", text_style),
             ]),
             Line::from(""),
             Line::from(vec![
@@ -398,6 +519,7 @@ fn render(
             .style(Style::default().bg(bg));
         frame.render_widget(help, popup_area);
     }
+
     frame.render_widget(
         Paragraph::new(Line::from(left_spans)).style(Style::default().bg(bg)),
         left_area,
@@ -416,6 +538,7 @@ fn render(
     );
 }
 
+// center widow creator function
 fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
