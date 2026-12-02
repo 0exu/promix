@@ -18,14 +18,24 @@
 ```bash
 git clone https://github.com/0exu/promix.git
 ```
+
 > Run dev version for testing
 
 ```bash
 cd promix/code-part/ 
 ```
+
+> This is for debug & test build
+
 ```bash
-cargo build
+cargo build --offline
 ```
+
+> This is for release build
+```bash
+cargo build --release --offline
+```
+ 
 ---
 
 > Phase going on
