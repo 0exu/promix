@@ -12,6 +12,7 @@ tui-textarea = { package = "tui-textarea-2", version = "0.14" }
 color-eyre = "0.6.5"
 arboard = { version = "3", default-features = false }
 base64 = "0.22"
+time = { version = "0.3", features = ["local-offset"] }
 
 #[profile.release]
 #codegen-units = 1

@@ -1175,6 +1175,7 @@ dependencies = [
  "color-eyre",
  "crossterm",
  "ratatui",
+ "time",
  "tui-textarea-2",
 ]
 

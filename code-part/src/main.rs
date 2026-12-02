@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::io::Write;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use time::OffsetDateTime;
 
 // main libraries for total engine
 use ratatui::crossterm::event::{
@@ -17,6 +19,69 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use tui_textarea::{CursorMove, Scrolling, TextArea};
+
+// helpers of timer in status bar
+fn _current_clock_sort() -> String {
+    let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+    format!("⌛︎ [{:02}:{:02}]", now.hour(), now.minute())
+}
+
+fn current_clock_long() -> String {
+    let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+    let hour = now.hour();
+    let hour12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let suffix = if hour < 12 { "AM" } else { "PM" };
+    format!("⌛︎ [{:02}:{:02} {}]", hour12, now.minute(), suffix)
+}
+
+fn time_until_next_minute() -> Duration {
+    let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+    Duration::from_secs(60 - now.second() as u64)
+}
+
+// Timer for the status bar widget after that which will hide
+const STATUS_TTL: Duration = Duration::from_secs(4);
+
+struct Status {
+    text: String,
+    deadline: Option<Instant>,
+}
+
+impl Status {
+    fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let deadline = if text.is_empty() {
+            None
+        } else {
+            Some(Instant::now() + STATUS_TTL)
+        };
+        Self { text, deadline }
+    }
+    fn set(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.deadline = if self.text.is_empty() {
+            None
+        } else {
+            Some(Instant::now() + STATUS_TTL)
+        };
+    }
+    fn expire(&mut self) {
+        if let Some(deadline) = self.deadline {
+            if Instant::now() >= deadline {
+                self.text.clear();
+                self.deadline = None;
+            }
+        }
+    }
+    fn as_str(&self) -> &str {
+        &self.text
+    }
+    fn poll_timeout(&self) -> Duration {
+        self.deadline
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_secs(60))
+    }
+}
 
 // New structure for clipboard & cursor event handle
 struct TerminalFeatures;
@@ -68,7 +133,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     let _terminal_features = TerminalFeatures::enable()?;
 
     // File path handler
-    let (text, mut status) = match &path {
+    let (text, status) = match &path {
         Some(p) => match fs::read_to_string(p) {
             Ok(text) => (text, format!("[OPENED][➤  {}", p.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -84,11 +149,16 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
             "[USAGE][➤ promix <new/path of that file>".to_string(),
         ),
     };
+    let mut status = Status::new(status);
 
     let mut textarea = TextArea::from(text.lines());
     // Without this line will not generate there
     textarea.set_line_number_style(Style::default().fg(Color::Rgb(108, 112, 134)));
     textarea.set_cursor_line_style(Style::default().bg(Color::Rgb(49, 50, 60)));
+
+    // history management for undo
+    textarea.set_max_histories(100);
+    textarea.set_undo_coalescing(true);
 
     let mut dirty = false;
     let mut confirm_quit = false;
@@ -98,18 +168,24 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
     let mut clipboard = arboard::Clipboard::new().ok();
 
     loop {
+        status.expire();
         terminal.draw(|frame| {
             render(
                 frame,
                 &textarea,
                 &path,
                 dirty,
-                &status,
+                status.as_str(),
                 confirm_quit,
                 show_help,
                 jump_input.as_deref(),
             )
         })?;
+
+        let timeout = status.poll_timeout().min(time_until_next_minute());
+        if !event::poll(timeout)? {
+            continue;
+        }
 
         match event::read()? {
             Event::Key(key) => {
@@ -127,20 +203,20 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                                 Ok(n) if (1..=total).contains(&n) => {
                                     let row = (n - 1).min(u16::MAX as usize) as u16;
                                     textarea.move_cursor(CursorMove::Jump(row, 0));
-                                    status = format!("[JUMPED-ON][➤ {n}]");
+                                    status.set(format!("[JUMPED-ON][➤ {n}]"));
                                 }
                                 _ => {
-                                    status = if input.is_empty() {
+                                    status.set(if input.is_empty() {
                                         format!("[INVALID][➤ 1-{total}]")
                                     } else {
                                         format!("[INVALID-LINE][➤ No line {input} (1-{total})]")
-                                    };
+                                    });
                                 }
                             }
                         }
                         KeyCode::Esc => {
                             jump_input = None;
-                            status = "[CANCELED][➤ Jump to line]".to_string();
+                            status.set("[CANCELED][➤ Jump to line]".to_string());
                         }
                         KeyCode::Backspace => {
                             if let Some(buf) = jump_input.as_mut() {
@@ -163,13 +239,13 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if confirm_quit {
                     match key.code {
                         KeyCode::Char('y') | KeyCode::Char('Y') => match save(&path, &textarea) {
-                            Ok(_) => break Ok(()),            //saved successfylly
-                            Err(message) => status = message, //failed stay open
+                            Ok(_) => break Ok(()),               //saved successfylly
+                            Err(message) => status.set(message), //failed stay open
                         },
                         KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()), //Discard changes
                         KeyCode::Esc => {
                             confirm_quit = false;
-                            status = "Quit canclled".to_string();
+                            status.set("Quit canclled".to_string());
                         }
                         _ => {}
                     }
@@ -211,10 +287,10 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
                     match save(&path, &textarea) {
                         Ok(message) => {
-                            status = message;
+                            status.set(message);
                             dirty = false;
                         }
-                        Err(message) => status = message,
+                        Err(message) => status.set(message),
                     }
                     continue;
                 }
@@ -230,7 +306,7 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                     if textarea.is_selecting() {
                         textarea.copy();
                         copy_to_system(&textarea.yank_text(), clipboard.as_mut());
-                        status = "[COPIED]".into();
+                        status.set("[COPIED]");
                     }
                     continue;
                 }
@@ -251,9 +327,9 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('z') {
                     if textarea.undo() {
                         dirty = true;
-                        status = "[UNDO][➤ Change reverted".to_string();
+                        status.set("[UNDO][➤ Change reverted]".to_string());
                     } else {
-                        status = "[UNDO][➤ Nothing to undo".to_string();
+                        status.set("[UNDO][➤ Nothing to undo]".to_string());
                     }
                     continue;
                 }
@@ -262,9 +338,9 @@ fn promixengine(terminal: &mut DefaultTerminal, path: Option<PathBuf>) -> std::i
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
                     if textarea.redo() {
                         dirty = true;
-                        status = "[REDO][➤ Change re-applied".to_string();
+                        status.set("[REDO][➤ Change re-applied]".to_string());
                     } else {
-                        status = "[REDO][➤ Nothing to redo".to_string();
+                        status.set("[REDO][➤ Nothing to redo]".to_string());
                     }
                     continue;
                 }
@@ -417,24 +493,24 @@ fn render(
     let accent = Color::Rgb(137, 180, 250);
     let yellow = Color::Rgb(249, 226, 175);
 
-    let _filename = path
+    let filename = path
         .as_ref()
-        .and_then(|p| p.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or("[No name!]");
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "[No name!]".to_string());
+    //.and_then(|p| p.file_name())
+    //.and_then(|name| name.to_str())
+    //.unwrap_or_else(|| "[No name!]".to_string());
     let (row, col) = textarea.cursor();
-    let cursor_text = format!("Ln {}, Col {}", row + 1, col + 1);
-    let right_width = cursor_text.len() as u16;
+    let clock = current_clock_long();
+    let cursor_text = format!("[LN ➤ {}][COL ➤ {}]", row + 1, col + 1);
+    let right_width = (cursor_text.chars().count() + 2 + clock.chars().count()) as u16;
 
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(bar_area);
-    let mut left_spans = vec![
-        Span::styled(
-            " [PROMIX][☯] ",
-            Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
-        ),
-        //Span::styled(format!(" {filename} "), Style::default().fg(fg).bg(bg)),
-    ];
+    let mut left_spans = vec![Span::styled(
+        " [PROMIX][☯] ",
+        Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
+    )];
 
     if dirty {
         left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
@@ -448,6 +524,11 @@ fn render(
     } else if !status.is_empty() {
         left_spans.push(Span::styled(
             format!(" {status} "),
+            Style::default().fg(dim).bg(bg),
+        ));
+    } else {
+        left_spans.push(Span::styled(
+            format!(" [➤] {filename} "),
             Style::default().fg(dim).bg(bg),
         ));
     }
@@ -525,10 +606,10 @@ fn render(
         left_area,
     );
 
-    let right_line = Line::from(vec![Span::styled(
-        cursor_text,
-        Style::default().fg(accent).bg(bg),
-    )]);
+    let right_line = Line::from(vec![
+        Span::styled(cursor_text, Style::default().fg(accent).bg(bg)),
+        Span::styled(format!(" {clock} "), Style::default().fg(accent).bg(bg)),
+    ]);
 
     frame.render_widget(
         Paragraph::new(right_line)
