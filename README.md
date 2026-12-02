@@ -40,7 +40,9 @@ cargo build --release --offline
 
 > Phase going on
 
-[ ] Undo, redo, syntax highlighting, lsp
+[ ] Find & replace; fzf like file opener
+
+[x] Jumpt to specific line & copy, paste bug without clipboard fix
 
 [x] cursor selection fix  
 
@@ -65,12 +67,6 @@ cargo build --release --offline
 3. Session holder
 4. Fuzzy finder, regex finder
 5. Tree sitter
-
----
-
-> Asciinema view preview place
-
-[![asciicast](https://asciinema.org)](https://asciinema.org/a/Ru7cvbAeJo8ylMFF)
 
 ---
 [x] Open for contribution. Only one rule is there don't use AI to push or write your code. 
