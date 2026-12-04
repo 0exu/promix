@@ -55,6 +55,8 @@ cargo build --release --offline
 
 [ ] Find & replace; fzf like file opener
 
+[x] Bug fix of windows terminal and alacritty ui issue
+
 [x] One 12 hour clock added to right corner of status bar
 
 [x] Undo history fixed, UI polishment and auto expiring status messages
