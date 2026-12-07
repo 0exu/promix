@@ -54,7 +54,7 @@ cargo build --release --offline
 
 > Phase going on
 
-[ ] Find & replace; fzf like file opener & syntax highlighting, lsp support.
+[ ] Find & replace, fzf like file opener, syntax highlighting, lsp support.
 
 [x] Auto indent added `(), [], {}, '', ""`, This will now be autocomplete and auto tab will be there for coding languages.
 
