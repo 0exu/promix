@@ -1,6 +1,6 @@
 [package]
 name = "promix"
-version = "0.1.9-alpha"
+version = "0.2.1-alpha"
 edition = "2024"
 authors = ["Mrinal Pramanick <mrinalpramanick@duck.com>"]
 license = "BSD 3-Clause"
@@ -8,7 +8,8 @@ license = "BSD 3-Clause"
 [dependencies]
 ratatui = "0.30"
 crossterm = "0.29"
-tui-textarea = { package = "tui-textarea-2", version = "0.14" }
+ropey = "1.6.1"
+unicode-width = "0.2"
 color-eyre = "0.6.5"
 arboard = { version = "3", default-features = false }
 base64 = "0.22"

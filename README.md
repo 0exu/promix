@@ -10,11 +10,12 @@
 1. ~~Line numbers~~
 2. ~~One status bar~~
 3. Eazy contorl/keymap 
-4. Auto pairs and auto intedent for (), {}, [], "", ''
+4. ~~Auto pairs and auto intedent for (), {}, [], "", ''~~
 5. ~~Clock on status bar~~
-6. ~~TUI ~~
+6. ~~TUI~~
 7. ~~copy, paste, undo, redo~~
 8. ~~select all~~
+9. ~~Minimal theme~~
 
 - We gonna provide the binary and source code both. 
 - Setup Steps be like
@@ -53,7 +54,11 @@ cargo build --release --offline
 
 > Phase going on
 
-[ ] Find & replace; fzf like file opener
+[ ] Find & replace; fzf like file opener & syntax highlighting, lsp support.
+
+[x] Auto indent added `(), [], {}, '', ""`, This will now be autocomplete and auto tab will be there for coding languages.
+
+[x] Line limitation removed using `Ropey` backend, enhanced mouse click and tab, (jusr powered up and boost performance).
 
 [x] Bug fix of windows terminal and alacritty ui issue
 
