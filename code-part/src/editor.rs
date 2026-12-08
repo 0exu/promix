@@ -18,6 +18,8 @@ const COALESCE_MS: u64 = 500;
 const CURSOR_LINE_BG: Color = Color::Rgb(49, 50, 60);
 const LINE_NUMBER_FG: Color = Color::Rgb(108, 112, 134);
 const SELECTION_BG: Color = Color::LightBlue;
+const SEARCH_BG: Color = Color::Rgb(249, 226, 175);
+const SEARCH_FG: Color = Color::Rgb(17, 17, 27);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditKind {
@@ -45,6 +47,7 @@ pub struct Editor {
     follow_cursor: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    search_matches: Vec<Range<usize>>,
     last_edit: Option<(EditKind, Instant)>,
     auto_pairs: bool,
     auto_indent: bool,
@@ -65,6 +68,7 @@ impl Editor {
             follow_cursor: true,
             undo: Vec::new(),
             redo: Vec::new(),
+            search_matches: Vec::new(),
             last_edit: None,
             auto_pairs: true,
             auto_indent: true,
@@ -142,6 +146,15 @@ impl Editor {
 
     pub fn insert_str(&mut self, text: &str) -> bool {
         self.insert_text(text, EditKind::Other)
+    }
+
+    //Highlights ranges are char indics into the rope
+    pub fn set_search_matches(&mut self, matches: Vec<Range<usize>>) {
+        self.search_matches = matches;
+    }
+
+    pub fn clear_search_matches(&mut self) {
+        self.search_matches.clear();
     }
 
     pub fn undo(&mut self) -> bool {
@@ -318,7 +331,7 @@ impl Editor {
     }
 
     fn insert_text(&mut self, text: &str, kind: EditKind) -> bool {
-        if text.is_empty() {
+        if text.is_empty() && self.selection_range().is_none() {
             return false;
         }
         self.begin_edit(kind);
@@ -431,23 +444,24 @@ impl Editor {
 
     fn backspace(&mut self) -> bool {
         if self.selection_range().is_some() {
-            if self.auto_pairs
-                && let (Some(open), Some(close)) = (self.prev_char(), self.next_char())
-                && matching_close(open) == Some(close)
-            {
-                self.begin_edit(EditKind::Delete);
-                self.rope.remove(self.cursor - 1..self.cursor + 1);
-                self.cursor -= 1;
-                self.anchor = None;
-                self.preferred_col = None;
-                self.last_edit = Some((EditKind::Delete, Instant::now()));
-                return true;
-            }
             self.begin_edit(EditKind::Delete);
             return self.delete_selection_inner();
         }
         if self.cursor == 0 {
             return false;
+        }
+
+        if self.auto_pairs
+            && let (Some(open), Some(close)) = (self.prev_char(), self.next_char())
+            && matching_close(open) == Some(close)
+        {
+            self.begin_edit(EditKind::Delete);
+            self.rope.remove(self.cursor - 1..self.cursor + 1);
+            self.cursor -= 1;
+            self.anchor = None;
+            self.preferred_col = None;
+            self.last_edit = Some((EditKind::Delete, Instant::now()));
+            return true;
         }
 
         self.begin_edit(EditKind::Delete);
@@ -837,6 +851,11 @@ impl Editor {
         let content_len = self.line_content_len(line_idx);
         let line_end = line_start + content_len;
 
+        //check limited to the current line
+        let first = self.search_matches.partition_point(|m| m.end <= line_start);
+        let last = self.search_matches.partition_point(|m| m.start < line_end);
+        let line_matches = &self.search_matches[first..last];
+
         let cursor_x = if is_cursor_line {
             self.display_col_of_char(line_idx, cursor_col)
         } else {
@@ -868,6 +887,12 @@ impl Editor {
             let mut style = Style::default();
             if is_cursor_line {
                 style = style.bg(CURSOR_LINE_BG);
+            }
+            if line_matches
+                .iter()
+                .any(|m| m.start <= absolute_idx && absolute_idx < m.end)
+            {
+                style = style.fg(SEARCH_FG).bg(SEARCH_BG);
             }
             if let Some(selection) = selection
                 && absolute_idx >= selection.start
@@ -1217,8 +1242,8 @@ mod tests {
 
     #[test]
     fn enter_indents_after_brace() {
-        let mut editor = Editor::new("");
-        editor.input(key(KeyCode::Char('{')));
+        let mut editor = Editor::new("{");
+        editor.move_cursor_to(1);
         editor.input(key(KeyCode::Enter));
         assert_eq!(editor.rope().to_string(), "{\n    ");
         assert_eq!(editor.cursor(), (1, 4));

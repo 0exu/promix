@@ -6,6 +6,7 @@ use nucleo::{Config, Nucleo};
 use std::fs;
 use std::io;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -403,6 +404,124 @@ fn copy_to_system(text: &str, clip: Option<&mut arboard::Clipboard>) {
     }
 }
 
+// Find & replace
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FindField {
+    Query,
+    Replace,
+}
+
+struct FindState {
+    global: bool,
+    exact: bool,
+    field: FindField,
+    query: String,
+    replacement: String,
+    matches: Vec<Range<usize>>,
+    index: Option<usize>,
+}
+
+impl FindState {
+    fn new(global: bool, exact: bool) -> Self {
+        Self {
+            global,
+            exact,
+            field: FindField::Query,
+            query: String::new(),
+            replacement: String::new(),
+            matches: Vec::new(),
+            index: None,
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match (self.global, self.exact) {
+            (true, true) => "GLOBAL-EXACT",
+            (true, false) => "GLOBAL",
+            (false, true) => "EXACT",
+            (false, false) => "FIND",
+        }
+    }
+
+    fn active_text_mut(&mut self) -> &mut String {
+        match self.field {
+            FindField::Query => &mut self.query,
+            FindField::Replace => &mut self.replacement,
+        }
+    }
+}
+
+/// Rope char indices of every non-overlapping match.
+fn find_all(editor: &Editor, query: &str, exact: bool) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    if query.is_empty() {
+        return found;
+    }
+
+    let pattern = if exact {
+        regex::escape(query)
+    } else {
+        format!("(?i){}", regex::escape(query))
+    };
+    let Ok(re) = regex::Regex::new(&pattern) else {
+        return found;
+    };
+
+    let rope = editor.rope();
+    for row in 0..rope.len_lines() {
+        let line = rope.line(row).to_string();
+        let line = line.trim_end_matches(['\n', '\r']);
+        let line_start = rope.line_to_char(row);
+
+        for m in re.find_iter(line) {
+            let start = line_start + line[..m.start()].chars().count();
+            let end = line_start + line[..m.end()].chars().count();
+            found.push(start..end);
+        }
+    }
+
+    found
+}
+
+fn refresh_find(editor: &mut Editor, find: &mut FindState) {
+    find.matches = find_all(editor, &find.query, find.exact);
+    find.index = None;
+    editor.set_search_matches(find.matches.clone());
+    editor.cancel_selection();
+}
+
+fn move_to_match(editor: &mut Editor, m: &Range<usize>) {
+    editor.cancel_selection();
+    editor.move_cursor_to(m.start);
+    editor.start_selection();
+    editor.extend_selection_to(m.end);
+}
+
+fn first_match_at_or_after(editor: &Editor, find: &FindState, wrap: bool) -> Option<usize> {
+    if find.matches.is_empty() {
+        return None;
+    }
+    let (line, col) = editor.cursor();
+    let cursor = editor.rope().line_to_char(line) + col;
+    match find.matches.iter().position(|m| m.start >= cursor) {
+        Some(index) => Some(index),
+        None if wrap => Some(0),
+        None => None,
+    }
+}
+
+fn current_match(editor: &Editor, find: &FindState) -> Option<usize> {
+    if let Some(selection) = editor.selection_range()
+        && let Some(index) = find
+            .matches
+            .iter()
+            .position(|m| m.start == selection.start && m.end == selection.end)
+    {
+        return Some(index);
+    }
+    first_match_at_or_after(editor, find, false)
+}
+
 // text editing engine of promix
 fn promixengine(
     terminal: &mut DefaultTerminal,
@@ -443,6 +562,7 @@ fn promixengine(
     let mut show_help = false;
     let mut jump_input: Option<String> = None;
     let mut new_file_input: Option<String> = None;
+    let mut find: Option<FindState> = None;
     let mut clipboard = arboard::Clipboard::new().ok();
 
     loop {
@@ -461,6 +581,7 @@ fn promixengine(
                 show_help,
                 jump_input.as_deref(),
                 new_file_input.as_deref(),
+                find.as_ref(),
                 picker.as_ref(),
             )
         })?;
@@ -640,6 +761,170 @@ fn promixengine(
                     show_help = true;
                     continue;
                 }
+                // This is the find & replace keybindngs
+                // Find / replace prompt owns the keyboard while it is open.
+                if find.is_some() && key.code == KeyCode::Esc {
+                    find = None;
+                    editor.clear_search_matches();
+                    editor.cancel_selection();
+                    status.set("[CANCELED][➤ Find");
+                    continue;
+                }
+
+                if find.is_some() {
+                    let mut close_find = false;
+
+                    if let Some(state) = find.as_mut() {
+                        match key.code {
+                            KeyCode::Enter => {
+                                if state.query.is_empty() {
+                                    status.set("[FIND][➤ Type something to find first");
+                                } else if state.global && state.field == FindField::Replace {
+                                    let total = state.matches.len();
+
+                                    // Bottom-up so earlier char offsets stay valid.
+                                    for m in state.matches.iter().rev() {
+                                        editor.move_cursor_to(m.start);
+                                        editor.start_selection();
+                                        editor.extend_selection_to(m.end);
+                                        editor.insert_str(&state.replacement);
+                                    }
+                                    editor.cancel_selection();
+                                    if total > 0 {
+                                        dirty = true;
+                                    }
+                                    editor.clear_search_matches();
+                                    state.matches.clear();
+                                    state.index = None;
+                                    status.set(if total == 0 {
+                                        "[GLOBAL][➤ No matches".to_string()
+                                    } else {
+                                        format!("[GLOBAL][➤ Replaced {total} occurrence(s)")
+                                    });
+                                    close_find = true;
+                                } else if state.global {
+                                    // Global replace: first Enter moves to the replacement field.
+                                    state.field = FindField::Replace;
+                                    status.set(format!(
+                                        "[GLOBAL][➤ {} match(es). Type the replacement",
+                                        state.matches.len()
+                                    ));
+                                } else if state.field == FindField::Query {
+                                    let next = match state.index {
+                                        Some(i) if !state.matches.is_empty() => {
+                                            (i + 1) % state.matches.len()
+                                        }
+                                        _ => first_match_at_or_after(&editor, state, true)
+                                            .unwrap_or(0),
+                                    };
+                                    if state.matches.is_empty() {
+                                        status.set("[FIND][➤ No matches");
+                                    } else {
+                                        let range = state.matches[next].clone();
+                                        move_to_match(&mut editor, &range);
+                                        state.index = Some(next);
+                                        status.set(format!(
+                                            "[{}/{}][➤ line {}]",
+                                            next + 1,
+                                            state.matches.len(),
+                                            editor.rope().char_to_line(range.start) + 1
+                                        ));
+                                    }
+                                } else if let Some(index) = current_match(&editor, state) {
+                                    let range = state.matches[index].clone();
+                                    let line = editor.rope().char_to_line(range.start) + 1;
+                                    let replaced_len = range.end - range.start;
+                                    let replacement_len = state.replacement.chars().count();
+
+                                    move_to_match(&mut editor, &range);
+                                    editor.insert_str(&state.replacement);
+                                    dirty = true;
+
+                                    // query from matching itself again.
+                                    state.matches.remove(index);
+                                    let delta = replacement_len as isize - replaced_len as isize;
+                                    if delta != 0 {
+                                        for m in &mut state.matches[index..] {
+                                            m.start = (m.start as isize + delta) as usize;
+                                            m.end = (m.end as isize + delta) as usize;
+                                        }
+                                    }
+
+                                    editor.set_search_matches(state.matches.clone());
+                                    editor.cancel_selection();
+
+                                    if let Some(next) = state.matches.get(index).cloned() {
+                                        move_to_match(&mut editor, &next);
+                                        state.index = Some(index);
+                                        status.set(format!(
+                                            "[REPLACED][➤ line {}][{} match(es) left]",
+                                            line,
+                                            state.matches.len()
+                                        ));
+                                    } else {
+                                        state.index = None;
+                                        status.set(format!("[REPLACED][➤ line {}][done]", line));
+                                    }
+                                } else {
+                                    status.set("[FIND][➤ No matches");
+                                }
+                            }
+                            KeyCode::Tab | KeyCode::BackTab => {
+                                state.field = match state.field {
+                                    FindField::Query => FindField::Replace,
+                                    FindField::Replace => FindField::Query,
+                                };
+                            }
+                            KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                state.exact = !state.exact;
+                                refresh_find(&mut editor, state);
+                            }
+                            KeyCode::Backspace => {
+                                state.active_text_mut().pop();
+                                if state.field == FindField::Query {
+                                    refresh_find(&mut editor, state);
+                                }
+                            }
+                            KeyCode::Char(c)
+                                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+                            {
+                                state.active_text_mut().push(c);
+                                if state.field == FindField::Query {
+                                    refresh_find(&mut editor, state);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    if close_find {
+                        find = None;
+                    }
+                    continue;
+                }
+
+                // Ctrl + f -> find (case-insensitive by default)
+                // Ctrl + g -> global find & replace
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
+                {
+                    editor.clear_search_matches();
+                    editor.cancel_selection();
+                    find = Some(FindState::new(false, false));
+                    status.set("[FIND][➤ Type to find");
+                    continue;
+                }
+
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('g') | KeyCode::Char('G'))
+                {
+                    editor.clear_search_matches();
+                    editor.cancel_selection();
+                    find = Some(FindState::new(true, false));
+                    status.set("[GLOBAL][➤ Type to find");
+                    continue;
+                }
 
                 // Ctrl + j handler: ask for a line number on the status bar
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('j') {
@@ -760,6 +1045,7 @@ fn promixengine(
                     && !show_help
                     && jump_input.is_none()
                     && new_file_input.is_none()
+                    && find.is_none()
                     && editor.insert_str(&normalize_paste(&text))
                 {
                     dirty = true;
@@ -772,6 +1058,7 @@ fn promixengine(
                     || show_help
                     || jump_input.is_some()
                     || new_file_input.is_some()
+                    || find.is_some()
                     || picker.is_some()
                 {
                     continue;
@@ -866,6 +1153,7 @@ fn render(
     show_help: bool,
     jump_input: Option<&str>,
     new_file_input: Option<&str>,
+    find: Option<&FindState>,
     picker: Option<&Picker>,
 ) {
     //warning block
@@ -958,7 +1246,28 @@ fn render(
         left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
     }
 
-    if let Some(input) = new_file_input {
+    if let Some(find) = find {
+        let (arrow, value) = match find.field {
+            FindField::Query => ("", ""),
+            FindField::Replace => (" → ", find.replacement.as_str()),
+        };
+        let count = if find.query.is_empty() {
+            String::new()
+        } else if let Some(index) = find.index {
+            format!(" [{}/{}]", index + 1, find.matches.len())
+        } else {
+            format!(" [{}×]", find.matches.len())
+        };
+
+        left_spans.push(Span::styled(
+            format!(
+                " [{}][➤ {}{arrow}{value}█]{count}",
+                find.title(),
+                find.query
+            ),
+            Style::default().fg(yellow).bg(bg),
+        ));
+    } else if let Some(input) = new_file_input {
         left_spans.push(Span::styled(
             format!(" [NEW FILE][➤ {input}]"),
             Style::default().fg(yellow).bg(bg),
@@ -982,7 +1291,7 @@ fn render(
 
     // show help inner menu holder
     if show_help {
-        let popup_area = centered_rect(45, 17, frame.area());
+        let popup_area = centered_rect(47, 22, frame.area());
         frame.render_widget(Clear, popup_area);
 
         let key_style = Style::default().fg(accent).bg(bg);
@@ -991,49 +1300,65 @@ fn render(
             Line::from(""),
             Line::from(vec![
                 Span::styled(" [Ctrl + h][➤ ", key_style),
-                Span::styled(" Open the help menu", text_style),
+                Span::styled("  Open the help menu", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + s][➤ ", key_style),
-                Span::styled(" Save written file ", text_style),
+                Span::styled("  Save written file ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + q][➤ ", key_style),
-                Span::styled(" Quiting promix ", text_style),
+                Span::styled("  Quiting promix ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + a][➤ ", key_style),
-                Span::styled(" Select all ", text_style),
+                Span::styled("  Select all ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + j][➤ ", key_style),
-                Span::styled(" Jump to line number ", text_style),
+                Span::styled("  Jump to line number ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + c][➤ ", key_style),
-                Span::styled(" Copy selection (clipboard)", text_style),
+                Span::styled("  Copy selection (clipboard)", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + v][➤ ", key_style),
-                Span::styled(" Paste selection (clipboard)", text_style),
+                Span::styled("  Paste selection (clipboard)", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + z][➤ ", key_style),
-                Span::styled(" Undo changes", text_style),
+                Span::styled("  Undo changes", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + r][➤ ", key_style),
-                Span::styled(" Redo changes", text_style),
+                Span::styled("  Redo changes", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + f][➤ ", key_style),
+                Span::styled("  Find (any case) ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + g][➤ ", key_style),
+                Span::styled("  Global replace ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + e][➤ ", key_style),
+                Span::styled("  Toggle exact match ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + o][➤ ", key_style),
-                Span::styled(" Open the file finder", text_style),
+                Span::styled("  Open the file finder", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + n][➤ ", key_style),
-                Span::styled(" Create new file", text_style),
+                Span::styled("  Create new file", text_style),
             ]),
             Line::from(""),
+            Line::from(vec![
+                Span::styled(" [TAB][➤ ", key_style),
+                Span::styled("      Find/replace field ", text_style),
+            ]),
             Line::from(vec![
                 Span::styled(" [Esc][➤ ", key_style),
                 Span::styled("      Close help/cancel ", text_style),

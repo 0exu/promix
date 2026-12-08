@@ -4,12 +4,12 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.2.5--alpha-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.2.7--alpha-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
 
-*Zero-config ergonomics • Ropey text engine • Built-in Nucleo fuzzy finder • Auto-pairs & auto-indent*
+*Zero-config ergonomics • Ropey text engine • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
 
 </div>
 
@@ -25,6 +25,7 @@
 
 - **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
 - **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace instantly with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
+- **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
 - **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
 - **Hybrid Clipboard Integration** — Uses native OS clipboard (`arboard`) with automatic Base64 **OSC 52** terminal escape fallback for headless and SSH sessions.
@@ -89,12 +90,24 @@ promix <file_name>
 | `Ctrl + J` | Jump to a specific line number |
 | `Ctrl + H` | Toggle the `[KEYBINDINGS]` help overlay |
 | `Ctrl + A` | Select entire document |
+| `Ctrl + F` | Open Find bar (case-insensitive by default; `Tab` to Replace) |
+| `Ctrl + G` | Open Global Find & Replace bar |
 | `Ctrl + C` / `Ctrl + V` | Copy / Paste (OS clipboard + OSC 52 fallback) |
 | `Ctrl + Z` / `Ctrl + R` | Undo / Redo (up to 100 coalesced snapshots) |
 | `Ctrl + Left` / `Ctrl + Right` | Jump by word (`+ Shift` to extend selection) |
 | `Ctrl + Backspace` / `Ctrl + Delete` | Delete word backward / forward |
 | `Home` / `End` / `PgUp` / `PgDn` | Line bounds & page navigation (`Ctrl+Home`/`End` for file bounds) |
 | `Esc` | Cancel selection or close active modal |
+
+### Find & Replace (`Ctrl + F` / `Ctrl + G`)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Type` | Update query / replacement and highlight matches live |
+| `Ctrl + E` | Toggle exact (case-sensitive) matching |
+| `Tab` / `Shift + Tab` | Switch between Find and Replace fields |
+| `Enter` | Jump to next match / replace current match (`Ctrl+F`) or replace all (`Ctrl+G`) |
+| `Esc` | Close Find/Replace bar and clear match highlights |
 
 ### Fuzzy File Finder (`Ctrl + O`)
 
@@ -118,6 +131,7 @@ promix <file_name>
 | **Terminal Backend** | `crossterm` `0.29` | Cross-platform raw mode, keyboard/mouse/paste events |
 | **Text Buffer** | `ropey` `1.6.1` | Scalable UTF-8 B-tree rope & streaming file writes |
 | **Fuzzy Matcher** | `nucleo` `0.5.0` | High-speed `fzf`-style workspace file search |
+| **Search Engine** | `regex` `1` | Case-insensitive & exact-match literal search/replace |
 | **Unicode Metrics** | `unicode-width` `0.2` | Accurate cell widths for tabs, UTF-8, and mouse clicks |
 | **Clipboard** | `arboard` `3` + `base64` `0.22` | Native clipboard with OSC 52 terminal fallback |
 | **Clock & Diagnostics** | `time` `0.3` + `color-eyre` `0.6.5` | Local 12-hour clock & structured panic hooks |
@@ -134,7 +148,7 @@ promix/
 │   ├── Cargo.toml          # Package manifest & dependencies
 │   ├── Cargo.lock          # Locked dependency graph for offline builds
 │   └── src/
-│       ├── main.rs         # CLI entry, event loop, Nucleo picker, modals & I/O
+│       ├── main.rs         # CLI entry, event loop, Nucleo picker, Find/Replace, modals & I/O
 │       └── editor.rs       # Ropey buffer, auto-pairs, auto-indent, undo/redo & renderer
 ├── Documentation/          # Version documentation notes
 ├── Ui-components/          # Project logos and branding assets
@@ -156,9 +170,10 @@ promix/
 - [x] Scalable `ropey` text-buffer backend (removing line-count limits)
 - [x] Extension-gated auto-pairs (`()`, `[]`, `{}`, `""`, `''`) & context-aware auto-indentation
 - [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
+- [x] Find & replace (case-insensitive search, `Ctrl+E` exact-match toggle, live match highlighting & global replace)
 
 ### Planned
-- [ ] Find & replace (including regex search)
+- [ ] Regex pattern search
 - [ ] Syntax highlighting (`Tree-sitter`)
 - [ ] LSP integration & autosuggestion
 - [ ] Custom user themes & configuration
