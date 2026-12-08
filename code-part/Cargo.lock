@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "promix"
-version = "0.2.5-alpha"
+version = "0.2.7-alpha"
 dependencies = [
  "arboard",
  "base64",
@@ -1222,6 +1222,7 @@ dependencies = [
  "crossterm",
  "nucleo",
  "ratatui",
+ "regex",
  "ropey",
  "time",
  "unicode-width",
