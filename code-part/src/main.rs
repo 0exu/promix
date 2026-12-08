@@ -344,6 +344,7 @@ fn load_into_editor(path: &Path, editor: &mut Editor) -> Result<String, String> 
     let auto = auto_features_for(path);
     editor.set_auto_pairs(auto);
     editor.set_auto_indent(auto);
+    editor.set_syntax(path);
     Ok(format!("[OPENED][➤ {}", path.display()))
 }
 
@@ -555,6 +556,9 @@ fn promixengine(
     let auto_pair_file = path.as_deref().map(auto_features_for).unwrap_or(false);
     editor.set_auto_pairs(auto_pair_file);
     editor.set_auto_indent(auto_pair_file);
+    if let Some(open_path) = path.as_deref() {
+        editor.set_syntax(open_path);
+    }
     let mut picker = open_picker.then(|| Picker::new(&root));
 
     let mut dirty = false;
