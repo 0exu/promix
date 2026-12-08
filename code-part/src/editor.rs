@@ -1,0 +1,1252 @@
+// Rope backend for our promix editor
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ropey::Rope;
+use unicode_width::UnicodeWidthChar;
+
+const TAB_LEN: usize = 4;
+const MAX_UNDO: usize = 100;
+const COALESCE_MS: u64 = 500;
+
+const CURSOR_LINE_BG: Color = Color::Rgb(49, 50, 60);
+const LINE_NUMBER_FG: Color = Color::Rgb(108, 112, 134);
+const SELECTION_BG: Color = Color::LightBlue;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Insert,
+    Delete,
+    Other,
+}
+
+struct Snapshot {
+    rope: Rope,
+    cursor: usize,
+    anchor: Option<usize>,
+}
+
+pub struct Editor {
+    rope: Rope,
+    cursor: usize,
+    anchor: Option<usize>,
+    scroll_top: usize,
+    scroll_left: usize,
+    preferred_col: Option<usize>,
+    viewport_height: usize,
+    viewport_width: usize,
+    last_area: Rect,
+    follow_cursor: bool,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    last_edit: Option<(EditKind, Instant)>,
+    auto_pairs: bool,
+    auto_indent: bool,
+}
+
+impl Editor {
+    pub fn new(text: &str) -> Self {
+        Self {
+            rope: Rope::from_str(text),
+            cursor: 0,
+            anchor: None,
+            scroll_top: 0,
+            scroll_left: 0,
+            preferred_col: None,
+            viewport_height: 1,
+            viewport_width: 1,
+            last_area: Rect::default(),
+            follow_cursor: true,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            auto_pairs: true,
+            auto_indent: true,
+        }
+    }
+
+    // auto indent enabled (optional pahse but stil enabling)
+    pub fn set_auto_pairs(&mut self, enabled: bool) {
+        self.auto_pairs = enabled;
+    }
+    pub fn set_auto_indent(&mut self, enabled: bool) {
+        self.auto_indent = enabled;
+    }
+
+    pub fn len_lines(&self) -> usize {
+        self.rope.len_lines()
+    }
+
+    pub fn rope(&self) -> &Rope {
+        &self.rope
+    }
+
+    /// Zero-based `(line, char_column)` of the cursor.
+    pub fn cursor(&self) -> (usize, usize) {
+        let line = self.rope.char_to_line(self.cursor);
+        let start = self.rope.line_to_char(line);
+        (line, self.cursor - start)
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection_range()
+            .map(|range| self.rope.slice(range).to_string())
+    }
+
+    pub fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.anchor?;
+        if anchor == self.cursor {
+            None
+        } else {
+            Some(anchor.min(self.cursor)..anchor.max(self.cursor))
+        }
+    }
+
+    pub fn start_selection(&mut self) {
+        if self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
+    }
+
+    pub fn cancel_selection(&mut self) {
+        self.anchor = None;
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.cursor = self.rope.len_chars();
+        self.preferred_col = None;
+        self.last_edit = None;
+        self.follow_cursor = true;
+    }
+
+    pub fn goto_line(&mut self, line: usize) {
+        let line = line.min(self.len_lines().saturating_sub(1));
+        let start = self.rope.line_to_char(line);
+        self.set_cursor(start, false);
+    }
+
+    pub fn move_cursor_to(&mut self, char_idx: usize) {
+        self.set_cursor(char_idx, false);
+    }
+
+    pub fn extend_selection_to(&mut self, char_idx: usize) {
+        self.set_cursor(char_idx, true);
+    }
+
+    pub fn insert_str(&mut self, text: &str) -> bool {
+        self.insert_text(text, EditKind::Other)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(previous);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(next);
+        true
+    }
+
+    pub fn scroll_lines(&mut self, delta: isize) {
+        let max_top = self.len_lines().saturating_sub(self.viewport_height.max(1));
+        self.scroll_top = (self.scroll_top as isize + delta).clamp(0, max_top as isize) as usize;
+        self.follow_cursor = false;
+    }
+
+    pub fn scroll_cols(&mut self, delta: isize) {
+        self.scroll_left = (self.scroll_left as isize + delta).max(0) as usize;
+        self.follow_cursor = false;
+    }
+
+    /// Map a terminal position (absolute) to a char index in the rope.
+    /// `last_area` is the editor's inner area from the most recent render.
+    pub fn char_at_position(&self, position: Position) -> Option<usize> {
+        let area = self.last_area;
+        if area.width == 0 || area.height == 0 || !area.contains(position) {
+            return None;
+        }
+
+        let gutter_width = num_digits(self.len_lines()) + 1;
+        let row = (position.y - area.y) as usize;
+        let line = (self.scroll_top + row).min(self.len_lines().saturating_sub(1));
+        let x = (position.x - area.x) as usize;
+
+        if x < gutter_width {
+            return Some(self.rope.line_to_char(line));
+        }
+
+        let target = self.scroll_left + x - gutter_width;
+        Some(self.rope.line_to_char(line) + self.char_col_at_cell(line, target))
+    }
+
+    /// Handle one key press. Returns `true` when the rope changed.
+    pub fn input(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        match key.code {
+            // AltGr often arrives as Ctrl+Alt on Windows, so allow `alt` here.
+            KeyCode::Char(c) if !ctrl || alt => self.type_char(c),
+            KeyCode::Enter => self.newline_with_indent(),
+            KeyCode::Tab => self.insert_tab(),
+            KeyCode::Backspace if ctrl => self.delete_word_backward(),
+            KeyCode::Delete if ctrl => self.delete_word_forward(),
+            KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete_forward(),
+            KeyCode::Left if ctrl => {
+                self.move_word_backward(shift);
+                false
+            }
+            KeyCode::Right if ctrl => {
+                self.move_word_forward(shift);
+                false
+            }
+            KeyCode::Left => {
+                self.move_horizontal(-1, shift);
+                false
+            }
+            KeyCode::Right => {
+                self.move_horizontal(1, shift);
+                false
+            }
+            KeyCode::Up => {
+                self.move_vertical(-1, shift);
+                false
+            }
+            KeyCode::Down => {
+                self.move_vertical(1, shift);
+                false
+            }
+            KeyCode::Home if ctrl => {
+                self.set_cursor(0, shift);
+                false
+            }
+            KeyCode::End if ctrl => {
+                self.set_cursor(self.rope.len_chars(), shift);
+                false
+            }
+            KeyCode::Home => {
+                self.move_line_start(shift);
+                false
+            }
+            KeyCode::End => {
+                self.move_line_end(shift);
+                false
+            }
+            KeyCode::PageUp => {
+                self.move_vertical(-(self.viewport_height.max(1) as isize), shift);
+                false
+            }
+            KeyCode::PageDown => {
+                self.move_vertical(self.viewport_height.max(1) as isize, shift);
+                false
+            }
+            KeyCode::Esc => {
+                self.cancel_selection();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Render the editor into `area` and draw the block cursor as part of the
+    /// text (so popups naturally cover it).
+    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+
+        let gutter_width = num_digits(self.len_lines()) + 1;
+        let content_width = (area.width as usize).saturating_sub(gutter_width);
+        let height = area.height as usize;
+
+        let size_changed = self.viewport_width != content_width || self.viewport_height != height;
+        self.viewport_width = content_width;
+        self.viewport_height = height;
+        self.last_area = area;
+
+        if self.follow_cursor || size_changed {
+            self.ensure_cursor_visible(content_width, height);
+            self.follow_cursor = false;
+        }
+
+        let max_top = self.len_lines().saturating_sub(height);
+        self.scroll_top = self.scroll_top.min(max_top);
+
+        let top = self.scroll_top;
+        let bottom = (top + height).min(self.len_lines());
+        let (cursor_line, cursor_col) = self.cursor();
+        let selection = self.selection_range();
+
+        let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
+        for line_idx in top..bottom {
+            lines.push(self.render_line(
+                line_idx,
+                gutter_width,
+                content_width,
+                cursor_line,
+                cursor_col,
+                selection.as_ref(),
+            ));
+        }
+
+        frame.render_widget(Paragraph::new(lines), area);
+    }
+
+    // Editing
+    fn insert_tab(&mut self) -> bool {
+        let (line, col) = self.cursor();
+        let x = self.display_col_of_char(line, col);
+        let spaces = TAB_LEN - (x % TAB_LEN);
+        self.insert_text(&" ".repeat(spaces), EditKind::Other)
+    }
+
+    fn insert_text(&mut self, text: &str, kind: EditKind) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        self.begin_edit(kind);
+        self.delete_selection_inner();
+        self.rope.insert(self.cursor, text);
+        self.cursor += text.chars().count();
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((kind, Instant::now()));
+        self.follow_cursor = true;
+        true
+    }
+
+    fn type_char(&mut self, c: char) -> bool {
+        if self.auto_pairs {
+            if self.selection_range().is_some()
+                && let Some(close) = matching_close(c)
+            {
+                return self.wrap_selection(c, close);
+            }
+            if is_closer(c) && self.next_char() == Some(c) {
+                self.set_cursor(self.cursor + 1, false);
+                return false;
+            }
+            if let Some(close) = matching_close(c)
+                && should_pair(c, self.prev_char(), self.next_char())
+            {
+                let inserted = self.insert_text(&format!("{c}{close}"), EditKind::Other);
+                if inserted {
+                    self.cursor -= 1;
+                    self.follow_cursor = true;
+                }
+                return inserted;
+            }
+        }
+        self.insert_text(&c.to_string(), EditKind::Insert)
+    }
+
+    fn wrap_selection(&mut self, open: char, close: char) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        let selected = self.rope.slice(range.clone()).to_string();
+        self.begin_edit(EditKind::Other);
+        let wrapped = format!("{open}{selected}{close}");
+        self.rope.remove(range.clone());
+        self.rope.insert(range.start, &wrapped);
+
+        self.cursor = range.start + wrapped.chars().count();
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((EditKind::Other, Instant::now()));
+        self.follow_cursor = true;
+        true
+    }
+
+    fn prev_char(&self) -> Option<char> {
+        if self.cursor == 0 {
+            None
+        } else {
+            Some(self.rope.char(self.cursor - 1))
+        }
+    }
+
+    fn next_char(&self) -> Option<char> {
+        if self.cursor >= self.rope.len_chars() {
+            None
+        } else {
+            Some(self.rope.char(self.cursor))
+        }
+    }
+
+    fn newline_with_indent(&mut self) -> bool {
+        if !self.auto_indent {
+            return self.insert_text("\n", EditKind::Other);
+        }
+        let before = self.line_before_cursor();
+        let after = self.line_after_cursor();
+        let base = leading_indent(&before);
+
+        let before_trim = before.trim_end();
+        let after_trim = after.trim_start();
+        let opens =
+            before_trim.ends_with('(') || before_trim.ends_with('[') || before_trim.ends_with('{');
+        let closes = after_trim.starts_with(')')
+            || after_trim.starts_with(']')
+            || after_trim.starts_with('}');
+        let inner = if opens {
+            format!("{base}{}", " ".repeat(TAB_LEN))
+        } else {
+            base.clone()
+        };
+        if opens && closes {
+            let text = format!("\n{inner}\n{base}");
+            let inserted = self.insert_text(&text, EditKind::Other);
+            if inserted {
+                let back = format!("\n{base}").chars().count();
+                self.cursor -= back;
+                self.follow_cursor = true;
+            }
+            inserted
+        } else if opens {
+            self.insert_text(&format!("\n{inner}"), EditKind::Other)
+        } else if closes {
+            self.insert_text(&format!("\n{}", dedent(&base)), EditKind::Other)
+        } else {
+            self.insert_text(&format!("\n{base}"), EditKind::Other)
+        }
+    }
+
+    fn backspace(&mut self) -> bool {
+        if self.selection_range().is_some() {
+            if self.auto_pairs
+                && let (Some(open), Some(close)) = (self.prev_char(), self.next_char())
+                && matching_close(open) == Some(close)
+            {
+                self.begin_edit(EditKind::Delete);
+                self.rope.remove(self.cursor - 1..self.cursor + 1);
+                self.cursor -= 1;
+                self.anchor = None;
+                self.preferred_col = None;
+                self.last_edit = Some((EditKind::Delete, Instant::now()));
+                return true;
+            }
+            self.begin_edit(EditKind::Delete);
+            return self.delete_selection_inner();
+        }
+        if self.cursor == 0 {
+            return false;
+        }
+
+        self.begin_edit(EditKind::Delete);
+        let start = if self.cursor >= 2
+            && self.rope.char(self.cursor - 1) == '\n'
+            && self.rope.char(self.cursor - 2) == '\r'
+        {
+            self.cursor - 2
+        } else {
+            self.cursor - 1
+        };
+        self.rope.remove(start..self.cursor);
+        self.cursor = start;
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((EditKind::Delete, Instant::now()));
+        true
+    }
+
+    fn delete_forward(&mut self) -> bool {
+        if self.selection_range().is_some() {
+            self.begin_edit(EditKind::Delete);
+            return self.delete_selection_inner();
+        }
+        if self.cursor >= self.rope.len_chars() {
+            return false;
+        }
+
+        self.begin_edit(EditKind::Delete);
+        let end = if self.rope.char(self.cursor) == '\r'
+            && self.cursor + 1 < self.rope.len_chars()
+            && self.rope.char(self.cursor + 1) == '\n'
+        {
+            self.cursor + 2
+        } else {
+            self.cursor + 1
+        };
+        self.rope.remove(self.cursor..end);
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((EditKind::Delete, Instant::now()));
+        true
+    }
+
+    fn delete_word_backward(&mut self) -> bool {
+        if self.selection_range().is_some() {
+            self.begin_edit(EditKind::Delete);
+            return self.delete_selection_inner();
+        }
+        if self.cursor == 0 {
+            return false;
+        }
+
+        let mut start = self.cursor;
+        while start > 0 && !Self::is_word_char(self.rope.char(start - 1)) {
+            start -= 1;
+        }
+        while start > 0 && Self::is_word_char(self.rope.char(start - 1)) {
+            start -= 1;
+        }
+        if start == self.cursor {
+            start -= 1;
+        }
+
+        self.begin_edit(EditKind::Other);
+        self.rope.remove(start..self.cursor);
+        self.cursor = start;
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((EditKind::Other, Instant::now()));
+        true
+    }
+
+    fn delete_word_forward(&mut self) -> bool {
+        if self.selection_range().is_some() {
+            self.begin_edit(EditKind::Delete);
+            return self.delete_selection_inner();
+        }
+        let len = self.rope.len_chars();
+        if self.cursor >= len {
+            return false;
+        }
+
+        let mut end = self.cursor;
+        while end < len && Self::is_word_char(self.rope.char(end)) {
+            end += 1;
+        }
+        while end < len && !Self::is_word_char(self.rope.char(end)) {
+            end += 1;
+        }
+        if end == self.cursor {
+            end += 1;
+        }
+
+        self.begin_edit(EditKind::Other);
+        self.rope.remove(self.cursor..end);
+        self.anchor = None;
+        self.preferred_col = None;
+        self.last_edit = Some((EditKind::Other, Instant::now()));
+        true
+    }
+
+    fn delete_selection_inner(&mut self) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        self.rope.remove(range.clone());
+        self.cursor = range.start;
+        self.anchor = None;
+        true
+    }
+
+    fn begin_edit(&mut self, kind: EditKind) {
+        let now = Instant::now();
+        let coalesce = matches!(
+            self.last_edit,
+            Some((last_kind, last_time))
+                if last_kind == kind
+                    && kind != EditKind::Other
+                    && now.duration_since(last_time) < Duration::from_millis(COALESCE_MS)
+        );
+
+        if !coalesce {
+            self.undo.push(self.snapshot());
+            if self.undo.len() > MAX_UNDO {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        self.last_edit = Some((kind, now));
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            rope: self.rope.clone(),
+            cursor: self.cursor,
+            anchor: self.anchor,
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.rope = snapshot.rope;
+        self.cursor = snapshot.cursor.min(self.rope.len_chars());
+        self.anchor = snapshot
+            .anchor
+            .map(|anchor| anchor.min(self.rope.len_chars()));
+        self.preferred_col = None;
+        self.last_edit = None;
+        self.follow_cursor = true;
+    }
+
+    // Movement
+    fn set_cursor(&mut self, cursor: usize, extend: bool) {
+        let cursor = cursor.min(self.rope.len_chars());
+        if extend {
+            if self.anchor.is_none() {
+                self.anchor = Some(self.cursor);
+            }
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = cursor;
+        self.preferred_col = None;
+        self.last_edit = None;
+        self.follow_cursor = true;
+    }
+
+    fn move_horizontal(&mut self, delta: isize, extend: bool) {
+        let mut cursor = self.cursor;
+        for _ in 0..delta.unsigned_abs() {
+            if delta < 0 {
+                if cursor == 0 {
+                    break;
+                }
+                let previous = cursor - 1;
+                let c = self.rope.char(previous);
+                if c == '\r' || c == '\n' {
+                    let line = self.rope.char_to_line(previous);
+                    cursor = self.line_end_char(line);
+                } else {
+                    cursor = previous;
+                }
+            } else {
+                if cursor >= self.rope.len_chars() {
+                    break;
+                }
+                let c = self.rope.char(cursor);
+                if c == '\r' || c == '\n' {
+                    let line = self.rope.char_to_line(cursor);
+                    cursor = self.rope.line_to_char(line + 1);
+                } else {
+                    cursor += 1;
+                }
+            }
+        }
+        self.set_cursor(cursor, extend);
+    }
+
+    fn move_vertical(&mut self, delta: isize, extend: bool) {
+        let (line, col) = self.cursor();
+        let desired = self.preferred_col.unwrap_or(col);
+        let last_line = self.len_lines().saturating_sub(1);
+        let target_line = (line as isize + delta).clamp(0, last_line as isize) as usize;
+        let target_col = self.clamp_col(target_line, desired);
+        let cursor = self.rope.line_to_char(target_line) + target_col;
+        self.set_cursor(cursor, extend);
+        // Keep the *desired* column, even when the target line is shorter.
+        self.preferred_col = Some(desired);
+    }
+
+    fn move_word_forward(&mut self, extend: bool) {
+        let len = self.rope.len_chars();
+        let mut index = self.cursor;
+        while index < len && Self::is_word_char(self.rope.char(index)) {
+            index += 1;
+        }
+        while index < len && !Self::is_word_char(self.rope.char(index)) {
+            index += 1;
+        }
+        self.set_cursor(index, extend);
+    }
+
+    fn move_word_backward(&mut self, extend: bool) {
+        let mut index = self.cursor;
+        while index > 0 && !Self::is_word_char(self.rope.char(index - 1)) {
+            index -= 1;
+        }
+        while index > 0 && Self::is_word_char(self.rope.char(index - 1)) {
+            index -= 1;
+        }
+        self.set_cursor(index, extend);
+    }
+
+    fn move_line_start(&mut self, extend: bool) {
+        let (line, _) = self.cursor();
+        let start = self.rope.line_to_char(line);
+        self.set_cursor(start, extend);
+    }
+
+    fn move_line_end(&mut self, extend: bool) {
+        let (line, _) = self.cursor();
+        let end = self.line_end_char(line);
+        self.set_cursor(end, extend);
+    }
+
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    // Line/column helpers
+    fn line_content_len(&self, line: usize) -> usize {
+        let slice = self.rope.line(line);
+        let mut len = slice.len_chars();
+        while len > 0 {
+            match slice.char(len - 1) {
+                '\n' | '\r' => len -= 1,
+                _ => break,
+            }
+        }
+        len
+    }
+
+    fn line_end_char(&self, line: usize) -> usize {
+        self.rope.line_to_char(line) + self.line_content_len(line)
+    }
+
+    fn clamp_col(&self, line: usize, col: usize) -> usize {
+        col.min(self.line_content_len(line))
+    }
+
+    fn line_before_cursor(&self) -> String {
+        let (line, col) = self.cursor();
+        let start = self.rope.line_to_char(line);
+        self.rope.slice(start..start + col).to_string()
+    }
+
+    fn line_after_cursor(&self) -> String {
+        let (line, col) = self.cursor();
+        let start = self.rope.line_to_char(line);
+        let end = start + self.line_content_len(line);
+        self.rope.slice(start + col..end).to_string()
+    }
+
+    /// Display width (terminal cells) from the line start to `char_col`.
+    fn display_col_of_char(&self, line: usize, char_col: usize) -> usize {
+        let slice = self.rope.line(line);
+        let mut x = 0usize;
+        for (index, c) in slice.chars().enumerate() {
+            if index >= char_col || c == '\n' || c == '\r' {
+                break;
+            }
+            x += if c == '\t' {
+                TAB_LEN - (x % TAB_LEN)
+            } else {
+                UnicodeWidthChar::width(c).unwrap_or(0)
+            };
+        }
+        x
+    }
+
+    /// Display width of the single character at `char_col` (1 for EOL).
+    fn display_width_at(&self, line: usize, char_col: usize) -> usize {
+        if char_col >= self.line_content_len(line) {
+            return 1;
+        }
+        let c = self.rope.line(line).char(char_col);
+        if c == '\t' {
+            let x = self.display_col_of_char(line, char_col);
+            TAB_LEN - (x % TAB_LEN)
+        } else {
+            UnicodeWidthChar::width(c).unwrap_or(0).max(1)
+        }
+    }
+
+    /// Char column under a display-cell offset (used by mouse clicks).
+    fn char_col_at_cell(&self, line: usize, target: usize) -> usize {
+        let slice = self.rope.line(line);
+        let content_len = self.line_content_len(line);
+        let mut x = 0usize;
+        for (index, c) in slice.chars().enumerate() {
+            if index >= content_len || c == '\n' || c == '\r' {
+                break;
+            }
+            let width = if c == '\t' {
+                TAB_LEN - (x % TAB_LEN)
+            } else {
+                UnicodeWidthChar::width(c).unwrap_or(0)
+            };
+            if target < x + width {
+                return index;
+            }
+            x += width;
+        }
+        content_len
+    }
+
+    fn ensure_cursor_visible(&mut self, content_width: usize, height: usize) {
+        let height = height.max(1);
+        let (line, col) = self.cursor();
+        let cursor_x = self.display_col_of_char(line, col);
+
+        if line < self.scroll_top {
+            self.scroll_top = line;
+        } else if line >= self.scroll_top + height {
+            self.scroll_top = line + 1 - height;
+        }
+        let max_top = self.len_lines().saturating_sub(height);
+        self.scroll_top = self.scroll_top.min(max_top);
+
+        if content_width == 0 {
+            self.scroll_left = cursor_x;
+            return;
+        }
+
+        let cursor_width = self.display_width_at(line, col);
+        if cursor_x < self.scroll_left {
+            self.scroll_left = cursor_x;
+        } else if cursor_x + cursor_width > self.scroll_left + content_width {
+            self.scroll_left = cursor_x + cursor_width - content_width;
+        }
+        if cursor_x < self.scroll_left {
+            self.scroll_left = cursor_x;
+        }
+    }
+
+    // Rendering
+    fn render_line(
+        &self,
+        line_idx: usize,
+        gutter_width: usize,
+        content_width: usize,
+        cursor_line: usize,
+        cursor_col: usize,
+        selection: Option<&Range<usize>>,
+    ) -> Line<'static> {
+        let is_cursor_line = line_idx == cursor_line;
+        let gutter_style = if is_cursor_line {
+            Style::default().fg(LINE_NUMBER_FG).bg(CURSOR_LINE_BG)
+        } else {
+            Style::default().fg(LINE_NUMBER_FG)
+        };
+        let number = format!("{:>width$} ", line_idx + 1, width = gutter_width - 1);
+        let mut spans = vec![Span::styled(number, gutter_style)];
+
+        let slice = self.rope.line(line_idx);
+        let line_start = self.rope.line_to_char(line_idx);
+        let content_len = self.line_content_len(line_idx);
+        let line_end = line_start + content_len;
+
+        let cursor_x = if is_cursor_line {
+            self.display_col_of_char(line_idx, cursor_col)
+        } else {
+            0
+        };
+        let cursor_visible = is_cursor_line
+            && content_width > 0
+            && cursor_x >= self.scroll_left
+            && cursor_x < self.scroll_left + content_width;
+
+        let mut buf = String::new();
+        let mut buf_style: Option<Style> = None;
+        let mut x = 0usize;
+        let mut emitted = 0usize;
+        let mut char_idx = 0usize;
+
+        for c in slice.chars() {
+            if char_idx >= content_len || c == '\n' || c == '\r' {
+                break;
+            }
+
+            let width = if c == '\t' {
+                TAB_LEN - (x % TAB_LEN)
+            } else {
+                UnicodeWidthChar::width(c).unwrap_or(0)
+            };
+
+            let absolute_idx = line_start + char_idx;
+            let mut style = Style::default();
+            if is_cursor_line {
+                style = style.bg(CURSOR_LINE_BG);
+            }
+            if let Some(selection) = selection
+                && absolute_idx >= selection.start
+                && absolute_idx < selection.end
+            {
+                style = style.bg(SELECTION_BG);
+            }
+            if cursor_visible && char_idx == cursor_col {
+                style = style.add_modifier(Modifier::REVERSED);
+            }
+
+            // Characters completely left of the horizontal scroll offset.
+            if x + width <= self.scroll_left {
+                x += width;
+                char_idx += 1;
+                continue;
+            }
+
+            // A tab or wide char that is partially scrolled off the left edge.
+            if x < self.scroll_left {
+                let visible = x + width - self.scroll_left;
+                if visible > content_width.saturating_sub(emitted) {
+                    break;
+                }
+                if buf_style != Some(style) {
+                    flush_span(&mut buf, &mut buf_style, &mut spans);
+                    buf_style = Some(style);
+                }
+                buf.push_str(&" ".repeat(visible));
+                emitted += visible;
+                x += width;
+                char_idx += 1;
+                continue;
+            }
+
+            if emitted + width > content_width {
+                break;
+            }
+
+            let unit = if c == '\t' {
+                " ".repeat(width)
+            } else {
+                c.to_string()
+            };
+
+            if buf_style != Some(style) {
+                flush_span(&mut buf, &mut buf_style, &mut spans);
+                buf_style = Some(style);
+            }
+            buf.push_str(&unit);
+            emitted += width;
+            x += width;
+            char_idx += 1;
+        }
+
+        // The cursor sits on the line ending (or the line is empty), so draw a
+        // reversed space at the end of the visible content.
+        if is_cursor_line && cursor_col == content_len && cursor_visible && emitted < content_width
+        {
+            let mut style = Style::default()
+                .bg(CURSOR_LINE_BG)
+                .add_modifier(Modifier::REVERSED);
+            if let Some(selection) = selection
+                && line_end >= selection.start
+                && line_end < selection.end
+            {
+                style = style.bg(SELECTION_BG);
+            }
+            if buf_style != Some(style) {
+                flush_span(&mut buf, &mut buf_style, &mut spans);
+                buf_style = Some(style);
+            }
+            buf.push(' ');
+            emitted += 1;
+        }
+
+        // Paint the rest of the cursor line so the highlight reaches the edge.
+        if is_cursor_line && emitted < content_width {
+            let selection_fill = selection
+                .map(|selection| selection.start <= line_end && selection.end > line_end)
+                .unwrap_or(false);
+            let fill_style = if selection_fill {
+                Style::default().bg(SELECTION_BG)
+            } else {
+                Style::default().bg(CURSOR_LINE_BG)
+            };
+            if buf_style != Some(fill_style) {
+                flush_span(&mut buf, &mut buf_style, &mut spans);
+                buf_style = Some(fill_style);
+            }
+            buf.push_str(&" ".repeat(content_width - emitted));
+        }
+
+        flush_span(&mut buf, &mut buf_style, &mut spans);
+        Line::from(spans)
+    }
+}
+
+fn matching_close(c: char) -> Option<char> {
+    match c {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        '<' => Some('>'),
+        '"' => Some('"'),
+        '\'' => Some('\''),
+        _ => None,
+    }
+}
+
+fn is_closer(c: char) -> bool {
+    matches!(c, ')' | ']' | '}' | '>' | '"' | '\'')
+}
+
+fn should_pair(c: char, prev: Option<char>, _next: Option<char>) -> bool {
+    match c {
+        '\'' => !prev.is_some_and(|p| p.is_alphanumeric()),
+        '<' => false,
+        _ => true,
+    }
+}
+
+//'<' => next.map_or(true, |n| n.is_alphabetic() || n == '>'),
+
+fn leading_indent(text: &str) -> String {
+    text.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect()
+}
+
+fn dedent(indent: &str) -> String {
+    if indent.ends_with('\t') {
+        indent[..indent.len() - 1].to_string()
+    } else {
+        let spaces = indent.chars().rev().take_while(|c| *c == ' ').count();
+        let remove = spaces.min(TAB_LEN);
+        indent[..indent.len() - remove].to_string()
+    }
+}
+
+fn flush_span(buf: &mut String, style: &mut Option<Style>, spans: &mut Vec<Span<'static>>) {
+    if let Some(style) = *style
+        && !buf.is_empty()
+    {
+        spans.push(Span::styled(std::mem::take(buf), style));
+    }
+}
+
+fn num_digits(mut n: usize) -> usize {
+    let mut digits = 1;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn typing_and_undo() {
+        let mut editor = Editor::new("");
+        assert!(editor.input(key(KeyCode::Char('a'))));
+        assert!(editor.input(key(KeyCode::Char('b'))));
+        assert_eq!(editor.rope().to_string(), "ab");
+        assert!(editor.undo());
+        assert_eq!(editor.rope().to_string(), "");
+        assert!(editor.redo());
+        assert_eq!(editor.rope().to_string(), "ab");
+    }
+
+    #[test]
+    fn newline_and_backspace() {
+        let mut editor = Editor::new("ab");
+        editor.input(key(KeyCode::End));
+        editor.input(key(KeyCode::Enter));
+        editor.input(key(KeyCode::Char('c')));
+        assert_eq!(editor.rope().to_string(), "ab\nc");
+        assert_eq!(editor.cursor(), (1, 1));
+        editor.input(key(KeyCode::Backspace));
+        editor.input(key(KeyCode::Backspace));
+        assert_eq!(editor.rope().to_string(), "ab");
+        assert_eq!(editor.cursor(), (0, 2));
+    }
+
+    #[test]
+    fn goto_and_select_all() {
+        let mut editor = Editor::new("one\ntwo\nthree");
+        editor.goto_line(1);
+        assert_eq!(editor.cursor(), (1, 0));
+        editor.select_all();
+        assert_eq!(editor.selected_text().as_deref(), Some("one\ntwo\nthree"));
+    }
+
+    #[test]
+    fn backspace_joins_lines() {
+        let mut editor = Editor::new("ab\ncd");
+        editor.goto_line(1);
+        editor.input(key(KeyCode::Backspace));
+        assert_eq!(editor.rope().to_string(), "abcd");
+        assert_eq!(editor.cursor(), (0, 2));
+    }
+
+    #[test]
+    fn tab_inserts_spaces_to_tab_stop() {
+        let mut editor = Editor::new("");
+        editor.input(key(KeyCode::Tab));
+        assert_eq!(editor.rope().to_string(), "    ");
+        editor.input(key(KeyCode::Char('a')));
+        editor.input(key(KeyCode::Tab));
+        assert_eq!(editor.rope().to_string(), "    a   ");
+    }
+
+    #[test]
+    fn crlf_movement_and_backspace() {
+        let mut editor = Editor::new("ab\r\ncd");
+        editor.move_cursor_to(2);
+        editor.input(key(KeyCode::Right));
+        assert_eq!(editor.cursor(), (1, 0));
+        editor.input(key(KeyCode::Left));
+        assert_eq!(editor.cursor(), (0, 2));
+
+        editor.goto_line(1);
+        assert!(editor.input(key(KeyCode::Backspace)));
+        assert_eq!(editor.rope().to_string(), "abcd");
+        assert_eq!(editor.cursor(), (0, 2));
+    }
+
+    #[test]
+    fn paste_replaces_selection() {
+        let mut editor = Editor::new("hello world");
+        editor.goto_line(0);
+        editor.extend_selection_to(5);
+        assert!(editor.insert_str("bye"));
+        assert_eq!(editor.rope().to_string(), "bye world");
+        assert_eq!(editor.cursor(), (0, 3));
+        assert!(editor.selection_range().is_none());
+    }
+
+    #[test]
+    fn handles_more_than_65535_lines() {
+        let text: String = (0..100_000).map(|i| format!("line {i}\n")).collect();
+        let mut editor = Editor::new(&text);
+        assert_eq!(editor.len_lines(), 100_001);
+
+        editor.goto_line(99_999);
+        assert_eq!(editor.cursor(), (99_999, 0));
+        assert!(editor.input(key(KeyCode::Char('X'))));
+        assert_eq!(editor.rope().line(99_999).to_string(), "Xline 99999\n");
+        assert!(editor.undo());
+        assert_eq!(editor.rope().line(99_999).to_string(), "line 99999\n");
+    }
+
+    #[test]
+    fn renders_text_gutter_and_cursor() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let backend = TestBackend::new(20, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut editor = Editor::new("ab\ncd");
+        editor.move_cursor_to(1);
+
+        terminal
+            .draw(|frame| editor.render(frame, Rect::new(0, 0, 20, 3)))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.cell((0, 0)).unwrap().symbol(), "1");
+        assert_eq!(buffer.cell((2, 0)).unwrap().symbol(), "a");
+        let cursor = buffer.cell((3, 0)).unwrap();
+        assert_eq!(cursor.symbol(), "b");
+        assert!(cursor.style().add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(cursor.style().bg, Some(CURSOR_LINE_BG));
+        assert_eq!(buffer.cell((2, 1)).unwrap().symbol(), "c");
+    }
+
+    #[test]
+    fn mouse_position_maps_to_char() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let backend = TestBackend::new(20, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut editor = Editor::new("ab\ncd");
+        terminal
+            .draw(|frame| editor.render(frame, Rect::new(0, 0, 20, 3)))
+            .unwrap();
+
+        assert_eq!(editor.char_at_position(Position::new(2, 0)), Some(0));
+        assert_eq!(editor.char_at_position(Position::new(3, 0)), Some(1));
+        assert_eq!(editor.char_at_position(Position::new(10, 0)), Some(2));
+        assert_eq!(editor.char_at_position(Position::new(0, 0)), Some(0));
+        assert_eq!(editor.char_at_position(Position::new(3, 1)), Some(4));
+    }
+
+    #[test]
+    fn horizontal_scroll_follows_cursor() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let backend = TestBackend::new(6, 2);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut editor = Editor::new("abcdefghij");
+        editor.goto_line(0);
+        editor.move_cursor_to(10);
+
+        terminal
+            .draw(|frame| editor.render(frame, Rect::new(0, 0, 6, 2)))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.cell((2, 0)).unwrap().symbol(), "h");
+        assert_eq!(buffer.cell((3, 0)).unwrap().symbol(), "i");
+        assert_eq!(buffer.cell((4, 0)).unwrap().symbol(), "j");
+        let cursor = buffer.cell((5, 0)).unwrap();
+        assert_eq!(cursor.symbol(), " ");
+        assert!(cursor.style().add_modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn auto_closes_pairs() {
+        let mut editor = Editor::new("");
+        assert!(editor.input(key(KeyCode::Char('('))));
+        assert_eq!(editor.rope().to_string(), "()");
+        assert_eq!(editor.cursor(), (0, 1));
+
+        assert!(!editor.input(key(KeyCode::Char(')'))));
+        assert_eq!(editor.rope().to_string(), "()");
+        assert_eq!(editor.cursor(), (0, 2));
+    }
+
+    #[test]
+    fn backspace_removes_empty_pair() {
+        let mut editor = Editor::new("");
+        editor.input(key(KeyCode::Char('{')));
+        assert!(editor.input(key(KeyCode::Backspace)));
+        assert_eq!(editor.rope().to_string(), "");
+        assert_eq!(editor.cursor(), (0, 0));
+    }
+
+    #[test]
+    fn enter_indents_after_brace() {
+        let mut editor = Editor::new("");
+        editor.input(key(KeyCode::Char('{')));
+        editor.input(key(KeyCode::Enter));
+        assert_eq!(editor.rope().to_string(), "{\n    ");
+        assert_eq!(editor.cursor(), (1, 4));
+    }
+
+    #[test]
+    fn enter_splits_empty_block() {
+        let mut editor = Editor::new("{}");
+        editor.move_cursor_to(1);
+        editor.input(key(KeyCode::Enter));
+        assert_eq!(editor.rope().to_string(), "{\n    \n}");
+        assert_eq!(editor.cursor(), (1, 4));
+    }
+
+    #[test]
+    fn typing_pair_wraps_selection() {
+        let mut editor = Editor::new("hello");
+        editor.select_all();
+        editor.input(key(KeyCode::Char('(')));
+        assert_eq!(editor.rope().to_string(), "(hello)");
+        assert_eq!(editor.cursor(), (0, 7));
+    }
+
+    #[test]
+    fn apostrophe_inside_word_does_not_pair() {
+        let mut editor = Editor::new("don");
+        editor.move_cursor_to(3);
+        editor.input(key(KeyCode::Char('\'')));
+        assert_eq!(editor.rope().to_string(), "don'");
+    }
+}
