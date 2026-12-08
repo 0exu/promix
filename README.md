@@ -16,6 +16,9 @@
 7. ~~copy, paste, undo, redo~~
 8. ~~select all~~
 9. ~~Minimal theme~~
+10. ~~fzf like file opener~~
+11. ~~Ctrl +n for new file~~
+12. ~~ctrl + o for nucleo~~
 
 - We gonna provide the binary and source code both. 
 - Setup Steps be like
@@ -54,7 +57,9 @@ cargo build --release --offline
 
 > Phase going on
 
-[ ] Find & replace, fzf like file opener, syntax highlighting, lsp support.
+[ ] Find & replace, syntax highlighting, lsp support.
+
+[x] `Nucleo` support for fzf like file opening and `ctrl +o` for that keybinding and `ctrl + n` for creating new files in working folder. 
 
 [x] Auto indent added `(), [], {}, '', ""`, This will now be autocomplete and auto tab will be there for coding languages.
 
