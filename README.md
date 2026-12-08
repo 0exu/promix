@@ -1,93 +1,181 @@
-> promix
+<div align="center">
 
-- If I get a chance to build the editor then the plan should look like this.
+<h1><img src="./Ui-components/minimal-logo.png" alt="Promix Logo" width="44" align="absmiddle" />&nbsp; Promix</h1>
 
-> The tech stack for promix editor
-> Only Rust ( Pure Rust )
+**A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-> Recnet & first builds
+[![Version](https://img.shields.io/badge/version-v0.2.5--alpha-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
 
-1. ~~Line numbers~~
-2. ~~One status bar~~
-3. Eazy contorl/keymap 
-4. ~~Auto pairs and auto intedent for (), {}, [], "", ''~~
-5. ~~Clock on status bar~~
-6. ~~TUI~~
-7. ~~copy, paste, undo, redo~~
-8. ~~select all~~
-9. ~~Minimal theme~~
-10. ~~fzf like file opener~~
-11. ~~Ctrl +n for new file~~
-12. ~~ctrl + o for nucleo~~
+*Zero-config ergonomics • Ropey text engine • Built-in Nucleo fuzzy finder • Auto-pairs & auto-indent*
 
-- We gonna provide the binary and source code both. 
-- Setup Steps be like
+</div>
+
+---
+
+## Overview
+
+**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
+
+---
+
+## Key Features
+
+- **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
+- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace instantly with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
+- **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
+- **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
+- **Hybrid Clipboard Integration** — Uses native OS clipboard (`arboard`) with automatic Base64 **OSC 52** terminal escape fallback for headless and SSH sessions.
+- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with dirty-file marker (`🌿`), 4-second auto-expiring status notifications, live 12-hour clock, `Ctrl+Q` unsaved-changes confirmation dialog, and RAII terminal restoration on exit or panic.
+
+---
+
+## Quick Start
+
+### Option 1: Prebuilt Release Binaries
+
+Standalone executables for Linux and Windows are included directly in [`Binary-library/ropey-build/`](./Binary-library/ropey-build):
+
+- **Linux:** `./Binary-library/ropey-build/promix`
+- **Windows:** `.\Binary-library\ropey-build\promix.exe`
+
+### Option 2: Build from Source
+
+Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
 ```bash
+# Clone the repository
 git clone https://github.com/0exu/promix.git
-```
+cd promix/code-part
 
-> Run dev version for testing
-
-```bash
-cd promix/code-part/ 
-```
-
-> This is for debug & test build
-
-```bash
+# Debug & test build (offline-capable via Cargo.lock)
 cargo build --offline
-```
 
-> This is for release build
-```bash
+# Optimized release build
 cargo build --release --offline
 ```
----
- 
-> Future implementations
 
-1. Autosuggestion
-2. Custom themeing
-3. Session holder
-4. Fuzzy finder, regex finder
-5. Tree sitter
+The compiled release binary will be available at `code-part/target/release/promix` (or `promix.exe` on Windows).
 
 ---
 
-> Phase going on
+## Usage
 
-[ ] Find & replace, syntax highlighting, lsp support.
+```bash
+# Open the current working directory (press Ctrl+O to browse files)
+promix .
 
-[x] `Nucleo` support for fzf like file opening and `ctrl +o` for that keybinding and `ctrl + n` for creating new files in working folder. 
+# Open an existing file or project directory
+promix <path>
 
-[x] Auto indent added `(), [], {}, '', ""`, This will now be autocomplete and auto tab will be there for coding languages.
-
-[x] Line limitation removed using `Ropey` backend, enhanced mouse click and tab, (jusr powered up and boost performance).
-
-[x] Bug fix of windows terminal and alacritty ui issue
-
-[x] One 12 hour clock added to right corner of status bar
-
-[x] Undo history fixed, UI polishment and auto expiring status messages
-
-[x] Jumpt to specific line & copy, paste bug without clipboard fix
-
-[x] cursor selection fix  
-
-[x] Help Section update, scrolling fix (vertical & horizontal) 
-
-[x] Copy, paste to & from clipboard
-
-[x] Select all, cursor movement
-
-[x] Line number and status bar added
-
-[x] Basic Editing functions 
-
-[x] Ratatui frame added
-
-[x] os check
+# Create or open a file directly in the working directory
+promix <file_name>
+```
 
 ---
-[x] Open for contribution. Only one rule is there don't use AI to push or write your code. 
+
+## Keybindings
+
+### Editor & File Operations
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl + S` | Save current buffer to disk |
+| `Ctrl + Q` | Quit editor (prompts to Save / Discard / Cancel if unsaved) |
+| `Ctrl + O` | Open built-in `nucleo` fuzzy file finder |
+| `Ctrl + N` | Create a new file in the workspace root |
+| `Ctrl + J` | Jump to a specific line number |
+| `Ctrl + H` | Toggle the `[KEYBINDINGS]` help overlay |
+| `Ctrl + A` | Select entire document |
+| `Ctrl + C` / `Ctrl + V` | Copy / Paste (OS clipboard + OSC 52 fallback) |
+| `Ctrl + Z` / `Ctrl + R` | Undo / Redo (up to 100 coalesced snapshots) |
+| `Ctrl + Left` / `Ctrl + Right` | Jump by word (`+ Shift` to extend selection) |
+| `Ctrl + Backspace` / `Ctrl + Delete` | Delete word backward / forward |
+| `Home` / `End` / `PgUp` / `PgDn` | Line bounds & page navigation (`Ctrl+Home`/`End` for file bounds) |
+| `Esc` | Cancel selection or close active modal |
+
+### Fuzzy File Finder (`Ctrl + O`)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Type` | Filter workspace files in real time |
+| `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
+| `PgUp` / `PgDn` / `Home` / `End` | Jump across results |
+| `Ctrl + U` | Clear search query |
+| `Enter` | Open selected file |
+| `Esc` / `Ctrl + O` | Close file finder |
+
+---
+
+## Tech Stack
+
+| Component | Crate / Tool | Purpose |
+| :--- | :--- | :--- |
+| **Language** | Rust (Edition 2024) | Memory safety, zero-cost abstractions, native binaries |
+| **TUI Framework** | `ratatui` `0.30` | Layout engine, rounded frames, status bar, modals |
+| **Terminal Backend** | `crossterm` `0.29` | Cross-platform raw mode, keyboard/mouse/paste events |
+| **Text Buffer** | `ropey` `1.6.1` | Scalable UTF-8 B-tree rope & streaming file writes |
+| **Fuzzy Matcher** | `nucleo` `0.5.0` | High-speed `fzf`-style workspace file search |
+| **Unicode Metrics** | `unicode-width` `0.2` | Accurate cell widths for tabs, UTF-8, and mouse clicks |
+| **Clipboard** | `arboard` `3` + `base64` `0.22` | Native clipboard with OSC 52 terminal fallback |
+| **Clock & Diagnostics** | `time` `0.3` + `color-eyre` `0.6.5` | Local 12-hour clock & structured panic hooks |
+
+---
+
+## Project Structure
+
+```text
+promix/
+├── Binary-library/
+│   └── ropey-build/        # Prebuilt Linux & Windows release binaries
+├── code-part/
+│   ├── Cargo.toml          # Package manifest & dependencies
+│   ├── Cargo.lock          # Locked dependency graph for offline builds
+│   └── src/
+│       ├── main.rs         # CLI entry, event loop, Nucleo picker, modals & I/O
+│       └── editor.rs       # Ropey buffer, auto-pairs, auto-indent, undo/redo & renderer
+├── Documentation/          # Version documentation notes
+├── Ui-components/          # Project logos and branding assets
+├── plan-files/             # Architecture plans, proposal & project report
+├── LICENSE                 # BSD 3-Clause License
+└── README.md
+```
+
+---
+
+## Roadmap
+
+### Completed
+- [x] Cross-platform terminal lifecycle & Windows Terminal / Alacritty UI compatibility fixes
+- [x] `ratatui` viewport with line-number gutter, full-row cursor highlight & minimal dark theme
+- [x] Dual-zone status bar with dirty indicator, auto-expiring messages & 12-hour local clock
+- [x] Core editing, `Ctrl+A` select all, 2D scrolling, mouse click/drag selection & `Ctrl+J` jump-to-line
+- [x] Clipboard copy/paste with Base64 OSC 52 fallback & 100-step coalesced undo/redo
+- [x] Scalable `ropey` text-buffer backend (removing line-count limits)
+- [x] Extension-gated auto-pairs (`()`, `[]`, `{}`, `""`, `''`) & context-aware auto-indentation
+- [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
+
+### Planned
+- [ ] Find & replace (including regex search)
+- [ ] Syntax highlighting (`Tree-sitter`)
+- [ ] LSP integration & autosuggestion
+- [ ] Custom user themes & configuration
+- [ ] Session persistence & crash-recovery backups
+
+---
+
+## Contributing
+
+Contributions are welcome!
+
+> [!IMPORTANT]
+> **Contribution Rule:** Please write and submit **human-authored code only**—do not use AI to generate or push code contributions to this repository.
+
+---
+
+## License & Author
+
+- **Author & Maintainer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))
+- **License:** Distributed under the [BSD 3-Clause License](./LICENSE).
