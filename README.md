@@ -171,9 +171,9 @@ promix/
 - [x] Extension-gated auto-pairs (`()`, `[]`, `{}`, `""`, `''`) & context-aware auto-indentation
 - [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
 - [x] Find & replace (case-insensitive search, `Ctrl+E` exact-match toggle, live match highlighting & global replace)
+- [x] Regex pattern search
 
 ### Planned
-- [ ] Regex pattern search
 - [ ] Syntax highlighting (`Tree-sitter`)
 - [ ] LSP integration & autosuggestion
 - [ ] Custom user themes & configuration
