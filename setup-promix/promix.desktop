@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Promix
+GenericName=Text Editor
+Comment=A lightweight, fast terminal-based text editor with tui
+Exec=promix
+Icon=/usr/share/promix/promix.svg
+Terminal=true
+Type=Application
+Categories=Development;TextEditor;
+Keywords=editor;terminal;text;code;programming;lsp;

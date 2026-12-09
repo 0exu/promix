@@ -355,6 +355,140 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Keep the status bar readable: show parent/file first, then
+/// truncate from the left with `…` if it is still too long.
+fn shorten_path(path: &Path, max_chars: usize) -> String {
+    let full = path.display().to_string();
+    if full.chars().count() <= max_chars {
+        return full;
+    }
+
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| full.clone());
+
+    if let Some(parent) = path.parent().and_then(|p| p.file_name()) {
+        let short = format!("…/{}/{}", parent.to_string_lossy(), name);
+        if short.chars().count() <= max_chars {
+            return short;
+        }
+    }
+
+    // On narrow terminals the bare file name is more useful than a tail.
+    if name.chars().count() <= max_chars {
+        return name;
+    }
+
+    let keep = max_chars.saturating_sub(1);
+    let chars: Vec<char> = full.chars().collect();
+    let start = chars.len().saturating_sub(keep);
+    format!("…{}", chars[start..].iter().collect::<String>())
+}
+
+struct Tab {
+    editor: Editor,
+    path: Option<PathBuf>,
+    dirty: bool,
+}
+
+impl Tab {
+    fn new(editor: Editor, path: Option<PathBuf>) -> Self {
+        Self {
+            editor,
+            path,
+            dirty: false,
+        }
+    }
+
+    fn title(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "[No name]".to_string())
+    }
+}
+
+fn tab_index_for_path(tabs: &[Tab], path: &Path) -> Option<usize> {
+    tabs.iter().position(|tab| {
+        tab.path
+            .as_deref()
+            .is_some_and(|open| same_file(open, path))
+    })
+}
+
+/// Opens a file in the active tab if it is still the empty startup buffer,
+/// otherwise opens it in a new tab.
+fn open_path_in_tabs(
+    tabs: &mut Vec<Tab>,
+    active: &mut usize,
+    path: PathBuf,
+) -> Result<String, String> {
+    if let Some(index) = tab_index_for_path(tabs, &path) {
+        *active = index;
+        return Ok(format!("[TAB][➤ {}]", path.display()));
+    }
+
+    if tabs[*active].path.is_none() && !tabs[*active].dirty {
+        let message = load_into_editor(&path, &mut tabs[*active].editor)?;
+        tabs[*active].path = Some(path);
+        return Ok(message);
+    }
+
+    let mut editor = Editor::new("");
+    let message = load_into_editor(&path, &mut editor)?;
+    tabs.push(Tab::new(editor, Some(path)));
+    *active = tabs.len() - 1;
+    Ok(message)
+}
+
+/// Saves every dirty named tab. Returns the indices of dirty tabs that have
+/// no file name yet.
+fn save_dirty_named_tabs(tabs: &mut [Tab]) -> Result<Vec<usize>, String> {
+    let mut unnamed = Vec::new();
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        if !tab.dirty {
+            continue;
+        }
+        if tab.path.is_none() {
+            unnamed.push(index);
+            continue;
+        }
+        save(&tab.path, &tab.editor)?;
+        tab.dirty = false;
+    }
+    Ok(unnamed)
+}
+
+/// Creates a file and opens it in the active startup buffer or in a new tab.
+fn create_file_in_tabs(
+    root: &Path,
+    tabs: &mut Vec<Tab>,
+    active: &mut usize,
+    input: &str,
+) -> Result<String, String> {
+    let target = create_new_file(root, input)?;
+
+    if let Some(index) = tab_index_for_path(tabs, &target) {
+        *active = index;
+        return Ok(format!("[NEW FILE][➤ {}]", target.display()));
+    }
+
+    if tabs[*active].path.is_none() && !tabs[*active].dirty {
+        load_into_editor(&target, &mut tabs[*active].editor)?;
+        tabs[*active].path = Some(target.clone());
+        tabs[*active].dirty = false;
+        return Ok(format!("[NEW FILE][➤ {}]", target.display()));
+    }
+
+    let mut editor = Editor::new("");
+    load_into_editor(&target, &mut editor)?;
+    tabs.push(Tab::new(editor, Some(target.clone())));
+    *active = tabs.len() - 1;
+    Ok(format!("[NEW FILE][➤ {}]", target.display()))
+}
+
 // main starting is here
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
@@ -531,7 +665,7 @@ fn promixengine(
     open_picker: bool,
 ) -> std::io::Result<()> {
     let _terminal_features = TerminalFeatures::enable()?;
-    let mut path = file;
+    let path = file;
 
     // File path handler
     let (text, status) = match &path {
@@ -559,13 +693,16 @@ fn promixengine(
     if let Some(open_path) = path.as_deref() {
         editor.set_syntax(open_path);
     }
+    let mut tabs = vec![Tab::new(editor, path)];
+    let mut active = 0usize;
     let mut picker = open_picker.then(|| Picker::new(&root));
 
-    let mut dirty = false;
     let mut confirm_quit = false;
     let mut show_help = false;
     let mut jump_input: Option<String> = None;
     let mut new_file_input: Option<String> = None;
+    let mut save_as = false;
+    let mut quit_after_save = false;
     let mut find: Option<FindState> = None;
     let mut clipboard = arboard::Clipboard::new().ok();
 
@@ -574,17 +711,22 @@ fn promixengine(
         if let Some(picker) = picker.as_mut() {
             picker.tick();
         }
+        let tabs_info: Vec<(String, bool, bool)> = tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| (tab.title(), index == active, tab.dirty))
+            .collect();
         terminal.draw(|frame| {
             render(
                 frame,
-                &mut editor,
-                &path,
-                dirty,
+                &mut tabs[active],
+                &tabs_info,
                 status.as_str(),
                 confirm_quit,
                 show_help,
                 jump_input.as_deref(),
                 new_file_input.as_deref(),
+                save_as,
                 find.as_ref(),
                 picker.as_ref(),
             )
@@ -604,74 +746,119 @@ fn promixengine(
                     continue;
                 }
 
+                // Ctrl+Q always works, even while the help overlay, a prompt
+                // or the file picker has focus.
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
+                {
+                    picker = None;
+                    new_file_input = None;
+                    save_as = false;
+                    quit_after_save = false;
+                    jump_input = None;
+                    find = None;
+                    show_help = false;
+                    if tabs.iter().any(|tab| tab.dirty) {
+                        confirm_quit = true;
+                    } else {
+                        break Ok(());
+                    }
+                    continue;
+                }
+
                 // Ctrl+N works from the finder too: close it and ask for a name.
                 if picker.is_some()
                     && key.modifiers.contains(KeyModifiers::CONTROL)
                     && key.code == KeyCode::Char('n')
                 {
                     picker = None;
-                    if dirty {
-                        status.set("[UNSAVED][➤ Save before creating a new file]");
-                    } else {
-                        new_file_input = Some(String::new());
-                        status.set("[NEW FILE][➤ Type a name, Enter to create]");
-                    }
+                    save_as = false;
+                    new_file_input = Some(String::new());
+                    status.set("[NEW FILE][➤ Type a name, Enter to create]");
                     continue;
                 }
 
-                if let Some(active) = picker.as_mut() {
-                    match handle_picker_key(active, key) {
+                if let Some(picker_state) = picker.as_mut() {
+                    match handle_picker_key(picker_state, key) {
                         PickerAction::Stay => {}
                         PickerAction::Close => {
                             picker = None;
                             status.set("[PICKER][➤ closed]");
                         }
                         PickerAction::Open(selected) => {
-                            if dirty {
-                                status.set("[UNSAVED][➤ Save before switching]");
-                            } else if path
-                                .as_deref()
-                                .is_some_and(|open| same_file(open, &selected))
-                            {
-                                picker = None;
-                                status.set("[PICKER][➤ Already open]");
-                            } else {
-                                match load_into_editor(&selected, &mut editor) {
-                                    Ok(message) => {
-                                        path = Some(selected);
-                                        dirty = false;
-                                        picker = None;
-                                        status.set(message);
-                                    }
-                                    Err(message) => status.set(message),
+                            match open_path_in_tabs(&mut tabs, &mut active, selected) {
+                                Ok(message) => {
+                                    picker = None;
+                                    status.set(message);
                                 }
+                                Err(message) => status.set(message),
                             }
                         }
                     }
                     continue;
                 }
 
-                // Ctrl+N prompt: type a name, Enter creates it in the project root.
+                // File name prompt: Ctrl+N creates a new tab, Ctrl+S on an
+                // unnamed tab names and saves the current tab.
                 if new_file_input.is_some() {
                     match key.code {
                         KeyCode::Enter => {
                             let input = new_file_input.take().unwrap_or_default();
-                            match create_new_file(&root, &input) {
-                                Ok(target) => match load_into_editor(&target, &mut editor) {
-                                    Ok(_) => {
-                                        let message = format!("[NEW FILE][➤ {}]", target.display());
-                                        path = Some(target);
-                                        dirty = false;
-                                        status.set(message);
+                            if input.trim().is_empty() {
+                                status.set(if save_as {
+                                    "[SAVE AS][➤ Name can't be empty"
+                                } else {
+                                    "[NEW FILE][➤ Name can't be empty"
+                                });
+                                new_file_input = Some(input);
+                                continue;
+                            }
+
+                            if save_as {
+                                save_as = false;
+                                match create_new_file(&root, &input) {
+                                    Ok(target) => {
+                                        let target_path = Some(target.clone());
+                                        match save(&target_path, &tabs[active].editor) {
+                                            Ok(message) => {
+                                                tabs[active].path = Some(target);
+                                                tabs[active].dirty = false;
+                                                status.set(message);
+                                                if quit_after_save {
+                                                    let next = tabs.iter().position(|tab| {
+                                                        tab.dirty && tab.path.is_none()
+                                                    });
+                                                    match next {
+                                                        Some(index) => {
+                                                            active = index;
+                                                            save_as = true;
+                                                            new_file_input = Some(String::new());
+                                                            status.set(format!(
+                                                                "[SAVE AS][➤ Tab {} has no name]",
+                                                                active + 1
+                                                            ));
+                                                        }
+                                                        None => break Ok(()),
+                                                    }
+                                                }
+                                            }
+                                            Err(message) => status.set(message),
+                                        }
                                     }
                                     Err(message) => status.set(message),
-                                },
-                                Err(message) => status.set(message),
+                                }
+                            } else {
+                                match create_file_in_tabs(&root, &mut tabs, &mut active, &input) {
+                                    Ok(message) => status.set(message),
+                                    Err(message) => status.set(message),
+                                }
                             }
                         }
                         KeyCode::Esc => {
                             new_file_input = None;
-                            status.set("[CANCELED][➤ New file]");
+                            save_as = false;
+                            quit_after_save = false;
+                            status.set("[CANCELED][➤ File name]");
                         }
                         KeyCode::Backspace => {
                             if let Some(buf) = new_file_input.as_mut() {
@@ -698,10 +885,10 @@ fn promixengine(
                     match key.code {
                         KeyCode::Enter => {
                             let input = jump_input.take().unwrap_or_default();
-                            let total = editor.len_lines();
+                            let total = tabs[active].editor.len_lines();
                             match input.parse::<usize>() {
                                 Ok(n) if (1..=total).contains(&n) => {
-                                    editor.goto_line(n - 1);
+                                    tabs[active].editor.goto_line(n - 1);
                                     status.set(format!("[JUMPED-ON][➤ {n}]"));
                                 }
                                 _ => {
@@ -734,17 +921,30 @@ fn promixengine(
                     continue;
                 }
 
-                //Now y/n & esc are added
+                // Save all / discard all / cancel.
                 if confirm_quit {
                     match key.code {
-                        KeyCode::Char('y') | KeyCode::Char('Y') => match save(&path, &editor) {
-                            Ok(_) => break Ok(()),               //saved successfylly
-                            Err(message) => status.set(message), //failed stay open
-                        },
-                        KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()), //Discard changes
+                        KeyCode::Char('y') | KeyCode::Char('Y') => {
+                            match save_dirty_named_tabs(&mut tabs) {
+                                Ok(unnamed) if unnamed.is_empty() => break Ok(()),
+                                Ok(unnamed) => {
+                                    active = unnamed[0];
+                                    confirm_quit = false;
+                                    save_as = true;
+                                    quit_after_save = true;
+                                    new_file_input = Some(String::new());
+                                    status.set(format!(
+                                        "[SAVE AS][➤ Tab {} has no name]",
+                                        active + 1
+                                    ));
+                                }
+                                Err(message) => status.set(message),
+                            }
+                        }
+                        KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()), //Discard everything
                         KeyCode::Esc => {
                             confirm_quit = false;
-                            status.set("Quit canclled".to_string());
+                            status.set("Quit cancelled".to_string());
                         }
                         _ => {}
                     }
@@ -769,8 +969,8 @@ fn promixengine(
                 // Find / replace prompt owns the keyboard while it is open.
                 if find.is_some() && key.code == KeyCode::Esc {
                     find = None;
-                    editor.clear_search_matches();
-                    editor.cancel_selection();
+                    tabs[active].editor.clear_search_matches();
+                    tabs[active].editor.cancel_selection();
                     status.set("[CANCELED][➤ Find");
                     continue;
                 }
@@ -788,16 +988,16 @@ fn promixengine(
 
                                     // Bottom-up so earlier char offsets stay valid.
                                     for m in state.matches.iter().rev() {
-                                        editor.move_cursor_to(m.start);
-                                        editor.start_selection();
-                                        editor.extend_selection_to(m.end);
-                                        editor.insert_str(&state.replacement);
+                                        tabs[active].editor.move_cursor_to(m.start);
+                                        tabs[active].editor.start_selection();
+                                        tabs[active].editor.extend_selection_to(m.end);
+                                        tabs[active].editor.insert_str(&state.replacement);
                                     }
-                                    editor.cancel_selection();
+                                    tabs[active].editor.cancel_selection();
                                     if total > 0 {
-                                        dirty = true;
+                                        tabs[active].dirty = true;
                                     }
-                                    editor.clear_search_matches();
+                                    tabs[active].editor.clear_search_matches();
                                     state.matches.clear();
                                     state.index = None;
                                     status.set(if total == 0 {
@@ -818,31 +1018,39 @@ fn promixengine(
                                         Some(i) if !state.matches.is_empty() => {
                                             (i + 1) % state.matches.len()
                                         }
-                                        _ => first_match_at_or_after(&editor, state, true)
-                                            .unwrap_or(0),
+                                        _ => first_match_at_or_after(
+                                            &tabs[active].editor,
+                                            state,
+                                            true,
+                                        )
+                                        .unwrap_or(0),
                                     };
                                     if state.matches.is_empty() {
                                         status.set("[FIND][➤ No matches");
                                     } else {
                                         let range = state.matches[next].clone();
-                                        move_to_match(&mut editor, &range);
+                                        move_to_match(&mut tabs[active].editor, &range);
                                         state.index = Some(next);
                                         status.set(format!(
                                             "[{}/{}][➤ line {}]",
                                             next + 1,
                                             state.matches.len(),
-                                            editor.rope().char_to_line(range.start) + 1
+                                            tabs[active].editor.rope().char_to_line(range.start)
+                                                + 1
                                         ));
                                     }
-                                } else if let Some(index) = current_match(&editor, state) {
+                                } else if let Some(index) =
+                                    current_match(&tabs[active].editor, state)
+                                {
                                     let range = state.matches[index].clone();
-                                    let line = editor.rope().char_to_line(range.start) + 1;
+                                    let line =
+                                        tabs[active].editor.rope().char_to_line(range.start) + 1;
                                     let replaced_len = range.end - range.start;
                                     let replacement_len = state.replacement.chars().count();
 
-                                    move_to_match(&mut editor, &range);
-                                    editor.insert_str(&state.replacement);
-                                    dirty = true;
+                                    move_to_match(&mut tabs[active].editor, &range);
+                                    tabs[active].editor.insert_str(&state.replacement);
+                                    tabs[active].dirty = true;
 
                                     // query from matching itself again.
                                     state.matches.remove(index);
@@ -854,11 +1062,13 @@ fn promixengine(
                                         }
                                     }
 
-                                    editor.set_search_matches(state.matches.clone());
-                                    editor.cancel_selection();
+                                    tabs[active]
+                                        .editor
+                                        .set_search_matches(state.matches.clone());
+                                    tabs[active].editor.cancel_selection();
 
                                     if let Some(next) = state.matches.get(index).cloned() {
-                                        move_to_match(&mut editor, &next);
+                                        move_to_match(&mut tabs[active].editor, &next);
                                         state.index = Some(index);
                                         status.set(format!(
                                             "[REPLACED][➤ line {}][{} match(es) left]",
@@ -881,12 +1091,12 @@ fn promixengine(
                             }
                             KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                                 state.exact = !state.exact;
-                                refresh_find(&mut editor, state);
+                                refresh_find(&mut tabs[active].editor, state);
                             }
                             KeyCode::Backspace => {
                                 state.active_text_mut().pop();
                                 if state.field == FindField::Query {
-                                    refresh_find(&mut editor, state);
+                                    refresh_find(&mut tabs[active].editor, state);
                                 }
                             }
                             KeyCode::Char(c)
@@ -895,7 +1105,7 @@ fn promixengine(
                             {
                                 state.active_text_mut().push(c);
                                 if state.field == FindField::Query {
-                                    refresh_find(&mut editor, state);
+                                    refresh_find(&mut tabs[active].editor, state);
                                 }
                             }
                             _ => {}
@@ -908,13 +1118,59 @@ fn promixengine(
                     continue;
                 }
 
+                // Tab switching: Ctrl+P previous, Ctrl+Y next (also
+                // Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgUp / Ctrl+PgDn).
+                let tab_delta = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    match key.code {
+                        KeyCode::Char('p')
+                        | KeyCode::Char('P')
+                        | KeyCode::BackTab
+                        | KeyCode::PageUp => Some(-1isize),
+                        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::PageDown => Some(1isize),
+                        KeyCode::Tab => {
+                            if key.modifiers.contains(KeyModifiers::SHIFT) {
+                                Some(-1isize)
+                            } else {
+                                Some(1isize)
+                            }
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(delta) = tab_delta {
+                    if tabs.len() > 1 {
+                        active =
+                            ((active as isize + delta).rem_euclid(tabs.len() as isize)) as usize;
+                        status.set(format!("[TAB][➤ {}]", tabs[active].title()));
+                    }
+                    continue;
+                }
+
+                // Ctrl+W closes the active tab when it has no unsaved changes.
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w') {
+                    if tabs.len() <= 1 {
+                        status.set("[TABS][➤ Can't close the last tab]");
+                    } else if tabs[active].dirty {
+                        status.set("[UNSAVED][➤ Save before closing this tab]");
+                    } else {
+                        tabs.remove(active);
+                        if active >= tabs.len() {
+                            active = tabs.len() - 1;
+                        }
+                        status.set(format!("[TAB][➤ {}]", tabs[active].title()));
+                    }
+                    continue;
+                }
+
                 // Ctrl + f -> find (case-insensitive by default)
                 // Ctrl + g -> global find & replace
                 if key.modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
                 {
-                    editor.clear_search_matches();
-                    editor.cancel_selection();
+                    tabs[active].editor.clear_search_matches();
+                    tabs[active].editor.cancel_selection();
                     find = Some(FindState::new(false, false));
                     status.set("[FIND][➤ Type to find");
                     continue;
@@ -923,8 +1179,8 @@ fn promixengine(
                 if key.modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(key.code, KeyCode::Char('g') | KeyCode::Char('G'))
                 {
-                    editor.clear_search_matches();
-                    editor.cancel_selection();
+                    tabs[active].editor.clear_search_matches();
+                    tabs[active].editor.cancel_selection();
                     find = Some(FindState::new(true, false));
                     status.set("[GLOBAL][➤ Type to find");
                     continue;
@@ -943,20 +1199,18 @@ fn promixengine(
                     continue;
                 }
 
-                //ctrl + n holder
+                //ctrl + n holder: always allowed, opens the new file in a tab.
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('n') {
-                    if dirty {
-                        status.set("[UNSAVED][➤ Save before creating new file]");
-                    } else {
-                        new_file_input = Some(String::new());
-                        status.set("[NEW FILE][➤ Enter name to create new file]");
-                    }
+                    save_as = false;
+                    quit_after_save = false;
+                    new_file_input = Some(String::new());
+                    status.set("[NEW FILE][➤ Enter name to create new file]");
                     continue;
                 }
 
-                // Ctrl + q handler
+                // Ctrl + q handler: warn when any tab has unsaved changes.
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
-                    if dirty {
+                    if tabs.iter().any(|tab| tab.dirty) {
                         confirm_quit = true; //grace quit
                     } else {
                         break Ok(()); //Nothing unsaved mode so normal quit
@@ -964,27 +1218,34 @@ fn promixengine(
                     continue;
                 }
 
-                // Ctrl + s handler
+                // Ctrl + s handler: unnamed buffers ask for a name first.
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
-                    match save(&path, &editor) {
-                        Ok(message) => {
-                            status.set(message);
-                            dirty = false;
+                    if tabs[active].path.is_none() {
+                        save_as = true;
+                        quit_after_save = false;
+                        new_file_input = Some(String::new());
+                        status.set("[SAVE AS][➤ Type a file name, Enter to save]");
+                    } else {
+                        match save(&tabs[active].path, &tabs[active].editor) {
+                            Ok(message) => {
+                                status.set(message);
+                                tabs[active].dirty = false;
+                            }
+                            Err(message) => status.set(message),
                         }
-                        Err(message) => status.set(message),
                     }
                     continue;
                 }
 
                 //Ctrl + a: select all
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a') {
-                    editor.select_all();
+                    tabs[active].editor.select_all();
                     continue;
                 }
 
                 //ctrl + c handler
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-                    if let Some(text) = editor.selected_text() {
+                    if let Some(text) = tabs[active].editor.selected_text() {
                         copy_to_system(&text, clipboard.as_mut());
                         status.set("[COPIED]");
                     }
@@ -995,8 +1256,8 @@ fn promixengine(
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('v') {
                     if let Some(clipboard) = clipboard.as_mut() {
                         if let Ok(text) = clipboard.get_text() {
-                            if editor.insert_str(&normalize_paste(&text)) {
-                                dirty = true;
+                            if tabs[active].editor.insert_str(&normalize_paste(&text)) {
+                                tabs[active].dirty = true;
                             }
                         }
                     }
@@ -1005,8 +1266,8 @@ fn promixengine(
 
                 // ctrl + z handler
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('z') {
-                    if editor.undo() {
-                        dirty = true;
+                    if tabs[active].editor.undo() {
+                        tabs[active].dirty = true;
                         status.set("[UNDO][➤ Change reverted]".to_string());
                     } else {
                         status.set("[UNDO][➤ Nothing to undo]".to_string());
@@ -1016,8 +1277,8 @@ fn promixengine(
 
                 // ctrl + r handler
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
-                    if editor.redo() {
-                        dirty = true;
+                    if tabs[active].editor.redo() {
+                        tabs[active].dirty = true;
                         status.set("[REDO][➤ Change re-applied]".to_string());
                     } else {
                         status.set("[REDO][➤ Nothing to redo]".to_string());
@@ -1026,8 +1287,8 @@ fn promixengine(
                 }
 
                 // dirty file marker..
-                if editor.input(key) {
-                    dirty = true;
+                if tabs[active].editor.input(key) {
+                    tabs[active].dirty = true;
                 }
             }
 
@@ -1050,9 +1311,9 @@ fn promixengine(
                     && jump_input.is_none()
                     && new_file_input.is_none()
                     && find.is_none()
-                    && editor.insert_str(&normalize_paste(&text))
+                    && tabs[active].editor.insert_str(&normalize_paste(&text))
                 {
-                    dirty = true;
+                    tabs[active].dirty = true;
                 }
             }
 
@@ -1070,24 +1331,24 @@ fn promixengine(
                 let position = Position::new(mouse.column, mouse.row);
                 match mouse.kind {
                     MouseEventKind::Down(MouseButton::Left) => {
-                        if let Some(char_idx) = editor.char_at_position(position) {
-                            editor.cancel_selection();
-                            editor.move_cursor_to(char_idx);
-                            editor.start_selection();
+                        if let Some(char_idx) = tabs[active].editor.char_at_position(position) {
+                            tabs[active].editor.cancel_selection();
+                            tabs[active].editor.move_cursor_to(char_idx);
+                            tabs[active].editor.start_selection();
                         }
                     }
                     MouseEventKind::Drag(MouseButton::Left) => {
-                        if let Some(char_idx) = editor.char_at_position(position) {
-                            editor.extend_selection_to(char_idx);
+                        if let Some(char_idx) = tabs[active].editor.char_at_position(position) {
+                            tabs[active].editor.extend_selection_to(char_idx);
                         }
                     }
                     MouseEventKind::Up(MouseButton::Left) => {}
                     // scrolling feature vertical
-                    MouseEventKind::ScrollUp => editor.scroll_lines(-1),
-                    MouseEventKind::ScrollDown => editor.scroll_lines(1),
+                    MouseEventKind::ScrollUp => tabs[active].editor.scroll_lines(-1),
+                    MouseEventKind::ScrollDown => tabs[active].editor.scroll_lines(1),
                     // scrolling feature horizontal
-                    MouseEventKind::ScrollLeft => editor.scroll_cols(-3),
-                    MouseEventKind::ScrollRight => editor.scroll_cols(3),
+                    MouseEventKind::ScrollLeft => tabs[active].editor.scroll_cols(-3),
+                    MouseEventKind::ScrollRight => tabs[active].editor.scroll_cols(3),
                     _ => {}
                 }
             }
@@ -1149,20 +1410,49 @@ fn save(path: &Option<PathBuf>, editor: &Editor) -> Result<String, String> {
 // ui and render holder area
 fn render(
     frame: &mut Frame,
-    editor: &mut Editor,
-    path: &Option<PathBuf>,
-    dirty: bool,
+    tab: &mut Tab,
+    tabs: &[(String, bool, bool)],
     status: &str,
     confirm_quit: bool,
     show_help: bool,
     jump_input: Option<&str>,
     new_file_input: Option<&str>,
+    save_as: bool,
     find: Option<&FindState>,
     picker: Option<&Picker>,
 ) {
-    //warning block
+    // Tab strip is only shown once a second tab exists.
+    let (tab_area, editor_area) = if tabs.len() > 1 {
+        let [tab_area, editor_area] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(frame.area());
+        (Some(tab_area), editor_area)
+    } else {
+        (None, frame.area())
+    };
     let [editor_area, bar_area] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(editor_area);
+
+    if let Some(tab_area) = tab_area {
+        let mut spans = Vec::new();
+        for (title, is_active, is_dirty) in tabs {
+            let marker = if *is_dirty { " 🌿 " } else { " " };
+            let style = if *is_active {
+                Style::default()
+                    .fg(Color::Rgb(17, 17, 27))
+                    .bg(Color::Rgb(137, 180, 250))
+            } else {
+                Style::default()
+                    .fg(Color::Rgb(147, 153, 178))
+                    .bg(Color::Rgb(30, 30, 46))
+            };
+            spans.push(Span::styled(format!(" {title}{marker}"), style));
+            spans.push(Span::styled(
+                "│",
+                Style::default().fg(Color::Rgb(88, 91, 112)),
+            ));
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), tab_area);
+    }
 
     // Rounded border for main window
     let editor_block = Block::bordered()
@@ -1171,35 +1461,58 @@ fn render(
     let editor_inner = editor_block.inner(editor_area);
 
     frame.render_widget(editor_block, editor_area);
-    editor.render(frame, editor_inner);
+    tab.editor.render(frame, editor_inner);
 
     // Quit confirmation window holder
     if confirm_quit {
         let bg = Color::Rgb(30, 30, 46);
         let fg = Color::Rgb(205, 214, 244);
 
-        let popup_area = centered_rect(35, 8, frame.area());
-        frame.render_widget(Clear, popup_area);
         let key_style = Style::default().fg(Color::Rgb(243, 139, 168)).bg(bg);
         let text_style = Style::default().fg(fg).bg(bg);
 
-        let warning_lines = vec![
-            Line::from(""),
-            Line::from(Span::styled("          [☔][UNSAVED] ", key_style)),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [y][➤ ", key_style),
-                Span::styled("   Save & quit ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [n][➤ ", key_style),
-                Span::styled("   Quit without saving ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [ESC][➤ ", key_style),
-                Span::styled(" Cancle  ", text_style),
-            ]),
-        ];
+        let dirty_tabs: Vec<(usize, &str)> = tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, _, dirty))| *dirty)
+            .map(|(index, (title, _, _))| (index, title.as_str()))
+            .collect();
+
+        let header = if dirty_tabs.len() == 1 {
+            " [☔][UNSAVED] This tab is not saved:".to_string()
+        } else {
+            format!(" [☔][UNSAVED] {} tabs are not saved:", dirty_tabs.len())
+        };
+        let mut warning_lines = vec![Line::from(""), Line::from(Span::styled(header, key_style))];
+        for (index, title) in dirty_tabs.iter().take(5) {
+            warning_lines.push(Line::from(Span::styled(
+                format!("   Tab {}: {title}", index + 1),
+                text_style,
+            )));
+        }
+        if dirty_tabs.len() > 5 {
+            warning_lines.push(Line::from(Span::styled(
+                format!("   … and {} more", dirty_tabs.len() - 5),
+                text_style,
+            )));
+        }
+        warning_lines.push(Line::from(""));
+        warning_lines.push(Line::from(vec![
+            Span::styled(" [y][➤ ", key_style),
+            Span::styled("   Save all & quit ", text_style),
+        ]));
+        warning_lines.push(Line::from(vec![
+            Span::styled(" [n][➤ ", key_style),
+            Span::styled("   Quit without saving ", text_style),
+        ]));
+        warning_lines.push(Line::from(vec![
+            Span::styled(" [ESC][➤ ", key_style),
+            Span::styled(" Cancel  ", text_style),
+        ]));
+
+        let popup_height = (warning_lines.len() as u16 + 2).min(frame.area().height);
+        let popup_area = centered_rect(40, popup_height, frame.area());
+        frame.render_widget(Clear, popup_area);
 
         // warning window holder
         let warning = Paragraph::new(warning_lines)
@@ -1220,14 +1533,7 @@ fn render(
     let accent = Color::Rgb(137, 180, 250);
     let yellow = Color::Rgb(249, 226, 175);
 
-    let filename = path
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "[No name!]".to_string());
-    //.and_then(|p| p.file_name())
-    //.and_then(|name| name.to_str())
-    //.unwrap_or_else(|| "[No name!]".to_string());
-    let (row, col) = editor.cursor();
+    let (row, col) = tab.editor.cursor();
     let clock = current_clock_long();
     let cursor_text = format!("[LN ➤ {}][COL ➤ {}]", row + 1, col + 1);
 
@@ -1246,7 +1552,7 @@ fn render(
         Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
     )];
 
-    if dirty {
+    if tab.dirty {
         left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
     }
 
@@ -1272,13 +1578,14 @@ fn render(
             Style::default().fg(yellow).bg(bg),
         ));
     } else if let Some(input) = new_file_input {
+        let label = if save_as { "SAVE AS" } else { "NEW FILE" };
         left_spans.push(Span::styled(
-            format!(" [NEW FILE][➤ {input}]"),
+            format!(" [{label}][➤ {input}█]"),
             Style::default().fg(yellow).bg(bg),
         ));
     } else if let Some(input) = jump_input {
         left_spans.push(Span::styled(
-            format!(" [JUMP TO][➤ (1-{}): {input}█", editor.len_lines()),
+            format!(" [JUMP TO][➤ (1-{}): {input}█", tab.editor.len_lines()),
             Style::default().fg(yellow).bg(bg),
         ));
     } else if !status.is_empty() {
@@ -1287,6 +1594,14 @@ fn render(
             Style::default().fg(dim).bg(bg),
         ));
     } else {
+        let filename = match tab.path.as_deref() {
+            Some(path) => shorten_path(
+                path,
+                (left_area.width.saturating_sub(22) as usize).clamp(8, 48),
+            ),
+            None => "[No name!]".to_string(),
+        };
+
         left_spans.push(Span::styled(
             format!(" [➤] {filename} "),
             Style::default().fg(dim).bg(bg),
@@ -1295,7 +1610,7 @@ fn render(
 
     // show help inner menu holder
     if show_help {
-        let popup_area = centered_rect(47, 22, frame.area());
+        let popup_area = centered_rect(52, 24, frame.area());
         frame.render_widget(Clear, popup_area);
 
         let key_style = Style::default().fg(accent).bg(bg);
@@ -1308,11 +1623,11 @@ fn render(
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + s][➤ ", key_style),
-                Span::styled("  Save written file ", text_style),
+                Span::styled("  Save (asks name if unnamed) ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + q][➤ ", key_style),
-                Span::styled("  Quiting promix ", text_style),
+                Span::styled("  Quit promix ", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + a][➤ ", key_style),
@@ -1352,11 +1667,23 @@ fn render(
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + o][➤ ", key_style),
-                Span::styled("  Open the file finder", text_style),
+                Span::styled("  Open file in a new tab", text_style),
             ]),
             Line::from(vec![
                 Span::styled(" [Ctrl + n][➤ ", key_style),
-                Span::styled("  Create new file", text_style),
+                Span::styled("  New file in a new tab", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + p][➤ ", key_style),
+                Span::styled("  Previous tab", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + y][➤ ", key_style),
+                Span::styled("  Next tab", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + w][➤ ", key_style),
+                Span::styled("  Close current tab", text_style),
             ]),
             Line::from(""),
             Line::from(vec![
@@ -1369,7 +1696,7 @@ fn render(
             ]),
             Line::from(vec![
                 Span::styled(" [y / n][➤ ", key_style),
-                Span::styled("    Save / Discard on quit ", text_style),
+                Span::styled("    Save all / Discard all on quit ", text_style),
             ]),
         ];
 
