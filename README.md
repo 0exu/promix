@@ -4,12 +4,12 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.2.7--alpha-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.1.0--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
 
-*Zero-config ergonomics • Ropey text engine • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
+*Zero-config ergonomics • Ropey text engine • Syntax highlighting • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
 
 </div>
 
@@ -17,13 +17,14 @@
 
 ## Overview
 
-**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
+**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with incremental [`two-face`](https://docs.rs/two-face) syntax highlighting, an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
 
 ---
 
 ## Key Features
 
 - **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
+- **Incremental Syntax Highlighting (`two-face`)** — Language-aware highlighting via `syntect` and the embedded `ColdarkDark` theme with a 64-line checkpoint cache, lazy viewport parsing, and automatic invalidation on edits, undo, and redo.
 - **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace instantly with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
 - **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
@@ -130,6 +131,7 @@ promix <file_name>
 | **TUI Framework** | `ratatui` `0.30` | Layout engine, rounded frames, status bar, modals |
 | **Terminal Backend** | `crossterm` `0.29` | Cross-platform raw mode, keyboard/mouse/paste events |
 | **Text Buffer** | `ropey` `1.6.1` | Scalable UTF-8 B-tree rope & streaming file writes |
+| **Syntax Highlighting** | `two-face` `0.5` (`syntect-fancy`) | Incremental language highlighting (`ColdarkDark` theme, 64-line checkpoints) |
 | **Fuzzy Matcher** | `nucleo` `0.5.0` | High-speed `fzf`-style workspace file search |
 | **Search Engine** | `regex` `1` | Case-insensitive & exact-match literal search/replace |
 | **Unicode Metrics** | `unicode-width` `0.2` | Accurate cell widths for tabs, UTF-8, and mouse clicks |
@@ -149,10 +151,10 @@ promix/
 │   ├── Cargo.lock          # Locked dependency graph for offline builds
 │   └── src/
 │       ├── main.rs         # CLI entry, event loop, Nucleo picker, Find/Replace, modals & I/O
-│       └── editor.rs       # Ropey buffer, auto-pairs, auto-indent, undo/redo & renderer
+│       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
 ├── Documentation/          # Version documentation notes
 ├── Ui-components/          # Project logos and branding assets
-├── plan-files/             # Architecture plans, proposal & project report
+├── plan-files/             # Architecture plans, proposal, testing checklist & report
 ├── LICENSE                 # BSD 3-Clause License
 └── README.md
 ```
@@ -165,16 +167,16 @@ promix/
 - [x] Cross-platform terminal lifecycle & Windows Terminal / Alacritty UI compatibility fixes
 - [x] `ratatui` viewport with line-number gutter, full-row cursor highlight & minimal dark theme
 - [x] Dual-zone status bar with dirty indicator, auto-expiring messages & 12-hour local clock
-- [x] Core editing, `Ctrl+A` select all, 2D scrolling, mouse click/drag selection & `Ctrl+J` jump-to-line
+- [x] Core editing, `Ctrl+A` select all, 2D scrolling & horizontal scroll rendering fixes, mouse selection & `Ctrl+J` jump-to-line
 - [x] Clipboard copy/paste with Base64 OSC 52 fallback & 100-step coalesced undo/redo
 - [x] Scalable `ropey` text-buffer backend (removing line-count limits)
 - [x] Extension-gated auto-pairs (`()`, `[]`, `{}`, `""`, `''`) & context-aware auto-indentation
 - [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
 - [x] Find & replace (case-insensitive search, `Ctrl+E` exact-match toggle, live match highlighting & global replace)
-- [x] Regex pattern search
+- [x] Incremental syntax highlighting (`two-face` + `syntect-fancy` with `ColdarkDark` theme & 64-line checkpoint cache)
 
 ### Planned
-- [ ] Syntax highlighting (`Tree-sitter`)
+- [ ] Regex pattern search
 - [ ] LSP integration & autosuggestion
 - [ ] Custom user themes & configuration
 - [ ] Session persistence & crash-recovery backups

@@ -1,6 +1,9 @@
 // Rope backend for our promix editor
 use std::ops::Range;
 use std::time::{Duration, Instant};
+// syntax highlighg library
+use std::path::Path;
+use std::sync::OnceLock;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -9,6 +12,11 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ropey::Rope;
+use two_face::re_exports::syntect::easy::HighlightLines;
+use two_face::re_exports::syntect::highlighting::{
+    FontStyle, HighlightState, Style as SynStyle, Theme,
+};
+use two_face::re_exports::syntect::parsing::{ParseState, SyntaxSet};
 use unicode_width::UnicodeWidthChar;
 
 const TAB_LEN: usize = 4;
@@ -20,6 +28,154 @@ const LINE_NUMBER_FG: Color = Color::Rgb(108, 112, 134);
 const SELECTION_BG: Color = Color::LightBlue;
 const SEARCH_BG: Color = Color::Rgb(249, 226, 175);
 const SEARCH_FG: Color = Color::Rgb(17, 17, 27);
+
+// Implementing the syntax highlighting
+const SYNTAX_CHECKPOINT: usize = 64;
+
+static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+static THEME: OnceLock<Theme> = OnceLock::new();
+
+fn syntaxes() -> &'static SyntaxSet {
+    SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
+}
+
+fn theme() -> &'static Theme {
+    THEME.get_or_init(|| {
+        two_face::theme::extra()
+            .get(two_face::theme::EmbeddedThemeName::ColdarkDark)
+            .clone()
+    })
+}
+
+struct SyntaxCache {
+    syntax_name: String,
+    lines: Vec<Vec<(Range<usize>, Style)>>,
+    checkpoints: Vec<Option<(HighlightState, ParseState)>>,
+    valid_until: usize,
+    resume: Option<(usize, HighlightState, ParseState)>,
+}
+
+impl SyntaxCache {
+    fn new(syntax_name: String, line_count: usize) -> Self {
+        Self {
+            syntax_name,
+            lines: vec![Vec::new(); line_count],
+            checkpoints: vec![None; line_count.div_ceil(SYNTAX_CHECKPOINT)],
+            valid_until: 0,
+            resume: None,
+        }
+    }
+    fn invalidate_from(&mut self, line: usize, line_count: usize) {
+        let line = line.min(line_count);
+        self.lines.resize(line_count, Vec::new());
+        self.checkpoints
+            .resize(line_count.div_ceil(SYNTAX_CHECKPOINT), None);
+        if line <= self.valid_until {
+            self.resume = None;
+        }
+        self.valid_until = self.valid_until.min(line);
+        let keep = (line / SYNTAX_CHECKPOINT + 1).min(self.checkpoints.len());
+        for checkpoint in &mut self.checkpoints[keep..] {
+            *checkpoint = None;
+        }
+    }
+
+    fn reset(&mut self, line_count: usize) {
+        self.lines = vec![Vec::new(); line_count];
+        self.checkpoints = vec![None; line_count.div_ceil(SYNTAX_CHECKPOINT)];
+        self.valid_until = 0;
+        self.resume = None;
+    }
+    fn ensure(&mut self, rope: &Rope, bottom: usize) {
+        let line_count = rope.len_lines();
+        if self.lines.len() != line_count {
+            self.lines.resize(line_count, Vec::new());
+            self.checkpoints
+                .resize(line_count.div_ceil(SYNTAX_CHECKPOINT), None);
+            self.valid_until = self.valid_until.min(line_count);
+        }
+        let bottom = bottom.min(line_count);
+        if self.valid_until >= bottom {
+            return;
+        }
+        let Some(syntax) = syntaxes().find_syntax_by_name(&self.syntax_name) else {
+            return;
+        };
+
+        let limit = self.valid_until.min(bottom);
+        let resume = self
+            .resume
+            .as_ref()
+            .filter(|(state_line, _, _)| *state_line == limit)
+            .map(|(state_line, highlight_state, parse_state)| {
+                (*state_line, highlight_state.clone(), parse_state.clone())
+            });
+        let (mut highlighter, mut line) = match resume {
+            Some((state_line, highlight_state, parse_state)) => (
+                HighlightLines::from_state(theme(), highlight_state, parse_state),
+                state_line,
+            ),
+            None => {
+                let mut start_idx = limit / SYNTAX_CHECKPOINT;
+                while start_idx > 0 && self.checkpoints[start_idx].is_none() {
+                    start_idx -= 1;
+                }
+                match self.checkpoints[start_idx].clone() {
+                    Some((highlight_state, parse_state)) => (
+                        HighlightLines::from_state(theme(), highlight_state, parse_state),
+                        start_idx * SYNTAX_CHECKPOINT,
+                    ),
+                    None => (HighlightLines::new(syntax, theme()), 0),
+                }
+            }
+        };
+
+        while line < bottom {
+            let text = rope.line(line).to_string();
+            let ranges = highlighter
+                .highlight_line(&text, syntaxes())
+                .unwrap_or_default();
+            let mut char_idx = 0;
+            let mut styles = Vec::with_capacity(ranges.len());
+            for (style, piece) in ranges {
+                let start = char_idx;
+                char_idx += piece.chars().count();
+                if char_idx > start {
+                    styles.push((start..char_idx, to_style(style)));
+                }
+            }
+            self.lines[line] = styles;
+            line += 1;
+            if line % SYNTAX_CHECKPOINT == 0 && line / SYNTAX_CHECKPOINT < self.checkpoints.len() {
+                let (highlight_state, parse_state) = highlighter.state();
+                self.checkpoints[line / SYNTAX_CHECKPOINT] =
+                    Some((highlight_state.clone(), parse_state.clone()));
+                highlighter = HighlightLines::from_state(theme(), highlight_state, parse_state);
+            }
+        }
+        self.valid_until = bottom;
+        let (highlight_state, parse_state) = highlighter.state();
+        self.resume = Some((bottom, highlight_state, parse_state));
+    }
+}
+
+fn to_style(style: SynStyle) -> Style {
+    let mut out = Style::default().fg(Color::Rgb(
+        style.foreground.r,
+        style.foreground.g,
+        style.foreground.b,
+    ));
+    if style.font_style.contains(FontStyle::BOLD) {
+        out = out.add_modifier(Modifier::BOLD);
+    }
+    if style.font_style.contains(FontStyle::ITALIC) {
+        out = out.add_modifier(Modifier::ITALIC);
+    }
+    if style.font_style.contains(FontStyle::UNDERLINE) {
+        out = out.add_modifier(Modifier::UNDERLINED);
+    }
+    out
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditKind {
@@ -37,6 +193,7 @@ struct Snapshot {
 pub struct Editor {
     rope: Rope,
     cursor: usize,
+    syntax: Option<SyntaxCache>,
     anchor: Option<usize>,
     scroll_top: usize,
     scroll_left: usize,
@@ -58,6 +215,7 @@ impl Editor {
         Self {
             rope: Rope::from_str(text),
             cursor: 0,
+            syntax: None,
             anchor: None,
             scroll_top: 0,
             scroll_left: 0,
@@ -81,6 +239,24 @@ impl Editor {
     }
     pub fn set_auto_indent(&mut self, enabled: bool) {
         self.auto_indent = enabled;
+    }
+
+    pub fn set_syntax(&mut self, path: &Path) {
+        let set = syntaxes();
+        let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+        if extension.eq_ignore_ascii_case("txt") {
+            self.syntax = None;
+            return;
+        }
+        let syntax = set
+            .find_syntax_by_extension(extension)
+            .filter(|syntax| syntax.name != "Plain Text")
+            .or_else(|| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| set.find_syntax_by_name(name))
+            });
+        self.syntax = syntax.map(|syntax| SyntaxCache::new(syntax.name.clone(), self.len_lines()));
     }
 
     pub fn len_lines(&self) -> usize {
@@ -307,8 +483,18 @@ impl Editor {
         let (cursor_line, cursor_col) = self.cursor();
         let selection = self.selection_range();
 
+        if let Some(cache) = self.syntax.as_mut() {
+            cache.ensure(&self.rope, bottom);
+        }
+
         let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
         for line_idx in top..bottom {
+            let syntax = self
+                .syntax
+                .as_ref()
+                .and_then(|cache| cache.lines.get(line_idx))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             lines.push(self.render_line(
                 line_idx,
                 gutter_width,
@@ -316,6 +502,7 @@ impl Editor {
                 cursor_line,
                 cursor_col,
                 selection.as_ref(),
+                syntax,
             ));
         }
 
@@ -527,6 +714,7 @@ impl Editor {
         }
 
         self.begin_edit(EditKind::Other);
+        self.invalidate_syntax_from_char(start);
         self.rope.remove(start..self.cursor);
         self.cursor = start;
         self.anchor = None;
@@ -574,7 +762,27 @@ impl Editor {
         true
     }
 
+    fn invalidate_syntax_from_char(&mut self, char_idx: usize) {
+        if self.syntax.is_some() {
+            let line = self.rope.char_to_line(char_idx.min(self.rope.len_chars()));
+            let line_count = self.rope.len_lines();
+            if let Some(cache) = self.syntax.as_mut() {
+                cache.invalidate_from(line, line_count);
+            }
+        }
+    }
+
     fn begin_edit(&mut self, kind: EditKind) {
+        if self.syntax.is_some() {
+            let start = self
+                .anchor
+                .map_or(self.cursor, |anchor| anchor.min(self.cursor));
+            let line = self.rope.char_to_line(start.min(self.rope.len_chars()));
+            let line_count = self.rope.len_lines();
+            if let Some(cache) = self.syntax.as_mut() {
+                cache.invalidate_from(line.saturating_sub(1), line_count);
+            }
+        }
         let now = Instant::now();
         let coalesce = matches!(
             self.last_edit,
@@ -611,6 +819,9 @@ impl Editor {
         self.preferred_col = None;
         self.last_edit = None;
         self.follow_cursor = true;
+        if let Some(cache) = self.syntax.as_mut() {
+            cache.reset(self.rope.len_lines());
+        }
     }
 
     // Movement
@@ -836,6 +1047,7 @@ impl Editor {
         cursor_line: usize,
         cursor_col: usize,
         selection: Option<&Range<usize>>,
+        syntax: &[(Range<usize>, Style)],
     ) -> Line<'static> {
         let is_cursor_line = line_idx == cursor_line;
         let gutter_style = if is_cursor_line {
@@ -871,10 +1083,14 @@ impl Editor {
         let mut x = 0usize;
         let mut emitted = 0usize;
         let mut char_idx = 0usize;
+        let mut syntax_idx = 0usize;
 
         for c in slice.chars() {
             if char_idx >= content_len || c == '\n' || c == '\r' {
                 break;
+            }
+            while syntax_idx < syntax.len() && syntax[syntax_idx].0.end <= char_idx {
+                syntax_idx += 1;
             }
 
             let width = if c == '\t' {
@@ -883,10 +1099,21 @@ impl Editor {
                 UnicodeWidthChar::width(c).unwrap_or(0)
             };
 
+            // Characters completely left of the horizontal scroll offset.
+            if x + width <= self.scroll_left {
+                x += width;
+                char_idx += 1;
+                continue;
+            }
             let absolute_idx = line_start + char_idx;
             let mut style = Style::default();
             if is_cursor_line {
                 style = style.bg(CURSOR_LINE_BG);
+            }
+            if let Some((range, syntax_style)) = syntax.get(syntax_idx)
+                && range.contains(&char_idx)
+            {
+                style = style.patch(*syntax_style);
             }
             if line_matches
                 .iter()
@@ -902,13 +1129,6 @@ impl Editor {
             }
             if cursor_visible && char_idx == cursor_col {
                 style = style.add_modifier(Modifier::REVERSED);
-            }
-
-            // Characters completely left of the horizontal scroll offset.
-            if x + width <= self.scroll_left {
-                x += width;
-                char_idx += 1;
-                continue;
             }
 
             // A tab or wide char that is partially scrolled off the left edge.
@@ -1174,6 +1394,25 @@ mod tests {
         assert!(cursor.style().add_modifier.contains(Modifier::REVERSED));
         assert_eq!(cursor.style().bg, Some(CURSOR_LINE_BG));
         assert_eq!(buffer.cell((2, 1)).unwrap().symbol(), "c");
+    }
+
+    #[test]
+    fn syntax_highlight_applies_foreground() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let backend = TestBackend::new(30, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut editor = Editor::new("fn main() {\n}\n");
+        editor.set_syntax(Path::new("x.rs"));
+
+        terminal
+            .draw(|frame| editor.render(frame, Rect::new(0, 0, 30, 3)))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let cell = buffer.cell((2, 0)).unwrap();
+        assert!(cell.style().fg.is_some(), "expected a syntax color");
     }
 
     #[test]
