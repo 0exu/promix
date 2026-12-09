@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.0-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.1.3-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -89,8 +89,8 @@ Located along the bottom row of the terminal:
 - **Left Zone:**
   - `[PROMIX][☯]` identity badge.
   - `🌿` dirty indicator shown whenever the buffer has unsaved modifications.
-  - Active prompt indicator when running **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), or **Jump to Line** (`[JUMP TO]`).
-  - Auto-expiring status notifications (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[PROMIX][➤ Saved ...]`), falling back to `[➤] <filename>` once expired.
+  - Active prompt indicator when running **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), **Save As** (`[SAVE AS]`), or **Jump to Line** (`[JUMP TO]`).
+  - Auto-expiring status notifications (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[PROMIX][➤ Saved ...]`), falling back to `[➤] <filename>` once expired. Long file paths are smartly shortened (`…/<parent>/<file>`, bare `<file>`, or left-truncated with `…`) to fit narrow terminal widths cleanly.
 - **Right Zone:**
   - Live 1-based cursor coordinates: `[LN ➤ <row>][COL ➤ <col>]`.
   - Live 12-hour local clock: `[HH:MM AM/PM]`.
@@ -162,32 +162,41 @@ Promix provides incremental, language-aware syntax highlighting powered by `two-
 
 ---
 
-## 7. File Management & Safe Exit
+## 7. File Management, Tabs & Safe Exit
+
+### Tabs
+Promix keeps every open file in its own tab. The tab strip appears at the top once a second tab exists and marks tabs containing unsaved changes with `🌿`.
+- Opening or creating another file never replaces unsaved work: the current buffer stays untouched in its own tab.
+- The untouched startup buffer is reused for the first file instead of leaving an empty extra tab behind.
+- `Ctrl + P` and `Ctrl + Y` switch to the previous / next tab. `Ctrl + PageUp` / `Ctrl + PageDown` also work.
+- `Ctrl + W` closes the active tab. Dirty tabs are protected until saved, and the last tab cannot be closed.
 
 ### Fuzzy File Finder (`Ctrl + O`)
 Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file picker scoped to the workspace root:
 - Automatically skips noisy build/VCS directories: `.git`, `.hg`, `.svn`, `target`, `node_modules`, `.venv`, `dist`, `build`, and `__pycache__`.
 - Uses smart case matching (`CaseMatching::Smart`) and Unicode normalization (`Normalization::Smart`).
 - Displays live match counts (`matched/total`) in the title bar (`][FIND FILE][`).
-- **Protection:** If the current buffer has unsaved changes, Promix warns `[UNSAVED][➤ Save before switching]` before replacing the open buffer.
+- **Tabs:** Selecting a file opens it in a new tab, so any unsaved buffer in the current tab stays exactly as it was.
 
 ### Creating a New File (`Ctrl + N`)
 Press `Ctrl + N` (either from the main editor or directly inside the Fuzzy File Finder):
 - Prompts `[NEW FILE][➤ ...]` on the status bar.
 - Supports filenames or relative nested paths (e.g., `src/utils/mod.rs`); missing parent directories are created automatically.
 - Opens the newly created file immediately (or loads it if it already exists), enabling syntax highlighting and auto-pairs/auto-indent based on its extension.
-- **Protection:** Refuses to discard unsaved work if the current buffer is dirty.
+- **Tabs:** The file opens in a new tab unless the current tab is still the empty startup buffer. An unsaved buffer is kept open in its own tab.
 
 ### Saving (`Ctrl + S`)
 - Streams the Rope buffer directly to disk via `io::BufWriter` and `rope.write_to()`, avoiding extra full-file string allocations.
 - Clears the `🌿` dirty indicator and displays `[PROMIX][➤ Saved <path>]` on success, or reports the OS error in the status bar on failure without crashing.
+- If the current tab has no filename yet, Promix shows `[SAVE AS][➤ ...]` instead. Type a name (relative paths allowed) and press `Enter` to write the buffer there; `Esc` cancels.
 
 ### Safe Exit (`Ctrl + Q`)
-- If no unsaved changes exist, `Ctrl + Q` exits immediately and restores the terminal state (disabling bracketed paste and mouse capture via `TerminalFeatures::drop`).
-- If the buffer is dirty (`🌿`), `Ctrl + Q` opens the **`][WARNING][`** modal:
-  - **`y` / `Y`:** Save changes to disk and quit (if saving fails, stays open and displays the error).
-  - **`n` / `N`:** Discard unsaved changes and quit immediately.
+- If no unsaved changes exist in any tab, `Ctrl + Q` exits immediately and restores the terminal state (disabling bracketed paste and mouse capture via `TerminalFeatures::drop`).
+- If any tab is dirty (`🌿`), `Ctrl + Q` opens the **`][WARNING][`** modal, which lists every unsaved tab by number and name:
+  - **`y` / `Y`:** Save all dirty named tabs, then ask for a name for each unnamed tab before quitting. If a save fails, quitting stops and the error is displayed.
+  - **`n` / `N`:** Discard all unsaved changes and quit immediately.
   - **`Esc`:** Cancel quit and return to editing.
+- `Ctrl + Q` also works while the file picker, Find & Replace bar, a prompt, or the help overlay is open.
 
 ---
 
@@ -237,10 +246,12 @@ Promix supports live highlighted search and replacement powered internally by `r
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + S` | Save current buffer to disk |
-| `Ctrl + Q` | Quit (opens Save / Discard / Cancel dialog if unsaved) |
-| `Ctrl + O` | Open `nucleo` Fuzzy File Finder |
-| `Ctrl + N` | Create a new file in workspace root |
+| `Ctrl + S` | Save current tab (prompts for a name if unnamed) |
+| `Ctrl + Q` | Quit (warning lists every unsaved tab if any) |
+| `Ctrl + O` | Open file in a new tab via `nucleo` Fuzzy File Finder |
+| `Ctrl + N` | Create a new file in a new tab |
+| `Ctrl + P` / `Ctrl + Y` | Previous / next tab (also `Ctrl + PageUp` / `Ctrl + PageDown`) |
+| `Ctrl + W` | Close current tab (dirty tabs are protected) |
 | `Ctrl + F` | Open Find & step-Replace bar |
 | `Ctrl + G` | Open Global Find & Replace bar |
 | `Ctrl + J` | Jump to line number |
@@ -278,7 +289,7 @@ Promix supports live highlighted search and replacement powered internally by `r
 | `Home` / `End` | Jump to first / last matched file |
 | `Ctrl + U` | Clear search filter |
 | `Ctrl + N` | Switch directly to New File creation |
-| `Enter` | Open selected file |
+| `Enter` | Open selected file in a new tab |
 | `Esc` / `Ctrl + O` | Close Fuzzy File Finder |
 
 ---
@@ -287,11 +298,11 @@ Promix supports live highlighted search and replacement powered internally by `r
 
 ### Practical Tips
 - **Clipboard over SSH / Headless Terminals:** Ensure your local terminal emulator supports **OSC 52** clipboard sequences if copying from a remote machine without an X11/Wayland clipboard daemon.
-- **Saving a Buffer Opened Without a Filename:** If you create or edit an unnamed buffer, specify a filename when launching (`promix path/to/file.rs`) or create one first with `Ctrl + N` so `Ctrl + S` has a destination path.
+- **Saving a Buffer Opened Without a Filename:** `Ctrl + S` on an unnamed tab now opens `[SAVE AS][➤ ...]`; type a path and press `Enter`. When quitting, choosing `y` also asks for a name for every unnamed dirty tab before exiting.
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.0-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.1.3-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **Headless / Server Mode:** Dedicated server/headless execution workflow.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.

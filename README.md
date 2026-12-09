@@ -4,12 +4,12 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.1.0--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.1.3--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
 
-*Zero-config ergonomics • Ropey text engine • Syntax highlighting • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
+*Zero-config ergonomics • Multi-tab editing • Ropey text engine • Syntax highlighting • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
 
 </div>
 
@@ -17,20 +17,21 @@
 
 ## Overview
 
-**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with incremental [`two-face`](https://docs.rs/two-face) syntax highlighting, an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
+**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with multi-tab editing, incremental [`two-face`](https://docs.rs/two-face) syntax highlighting, an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
 
 ---
 
 ## Key Features
 
+- **Multi-Tab Workspace & Unsaved-File Handler** — Manage multiple open files in a top tab strip (appearing automatically once a second tab opens) with `Ctrl+P` / `Ctrl+Y` navigation and `Ctrl+W` close protection. Unnamed buffers prompt `[SAVE AS]` on `Ctrl+S`, and `Ctrl+Q` lists every unsaved tab (`y` saves all named tabs and prompts `[SAVE AS]` for unnamed ones; `n` discards all; `Esc` cancels).
 - **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
 - **Incremental Syntax Highlighting (`two-face`)** — Language-aware highlighting via `syntect` and the embedded `ColdarkDark` theme with a 64-line checkpoint cache, lazy viewport parsing, and automatic invalidation on edits, undo, and redo.
-- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace instantly with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
+- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace into tabs with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
 - **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
 - **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
 - **Hybrid Clipboard Integration** — Uses native OS clipboard (`arboard`) with automatic Base64 **OSC 52** terminal escape fallback for headless and SSH sessions.
-- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with dirty-file marker (`🌿`), 4-second auto-expiring status notifications, live 12-hour clock, `Ctrl+Q` unsaved-changes confirmation dialog, and RAII terminal restoration on exit or panic.
+- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with smart path shortening (`…/parent/file` on narrow terminals), dirty-file marker (`🌿`), 4-second auto-expiring status notifications, live 12-hour clock, global `Ctrl+Q` unsaved-tabs confirmation modal, and RAII terminal restoration on exit or panic.
 
 ---
 
@@ -84,10 +85,12 @@ promix <file_name>
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + S` | Save current buffer to disk |
-| `Ctrl + Q` | Quit editor (prompts to Save / Discard / Cancel if unsaved) |
-| `Ctrl + O` | Open built-in `nucleo` fuzzy file finder |
-| `Ctrl + N` | Create a new file in the workspace root |
+| `Ctrl + S` | Save active tab (`[SAVE AS]` prompt if unnamed) |
+| `Ctrl + Q` | Quit editor globally (lists all unsaved tabs if any are dirty) |
+| `Ctrl + O` | Open built-in `nucleo` fuzzy file finder (opens in a new tab) |
+| `Ctrl + N` | Create a new file in the workspace root (opens in a new tab) |
+| `Ctrl + P` / `Ctrl + Y` | Switch to previous / next tab (also `Ctrl+Shift+Tab`/`Ctrl+Tab`, `Ctrl+PgUp`/`PgDn`) |
+| `Ctrl + W` | Close active tab (dirty tabs and the last tab are protected) |
 | `Ctrl + J` | Jump to a specific line number |
 | `Ctrl + H` | Toggle the `[KEYBINDINGS]` help overlay |
 | `Ctrl + A` | Select entire document |
@@ -118,7 +121,7 @@ promix <file_name>
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
 | `PgUp` / `PgDn` / `Home` / `End` | Jump across results |
 | `Ctrl + U` | Clear search query |
-| `Enter` | Open selected file |
+| `Enter` | Open selected file in a new tab (or focus existing tab) |
 | `Esc` / `Ctrl + O` | Close file finder |
 
 ---
@@ -150,7 +153,7 @@ promix/
 │   ├── Cargo.toml          # Package manifest & dependencies
 │   ├── Cargo.lock          # Locked dependency graph for offline builds
 │   └── src/
-│       ├── main.rs         # CLI entry, event loop, Nucleo picker, Find/Replace, modals & I/O
+│       ├── main.rs         # CLI entry, multi-tab state, Save-As/quit guard, Nucleo picker, Find/Replace & UI
 │       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
 ├── Documentation/          # Version documentation notes
 ├── Ui-components/          # Project logos and branding assets
@@ -174,6 +177,7 @@ promix/
 - [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
 - [x] Find & replace (case-insensitive search, `Ctrl+E` exact-match toggle, live match highlighting & global replace)
 - [x] Incremental syntax highlighting (`two-face` + `syntect-fancy` with `ColdarkDark` theme & 64-line checkpoint cache)
+- [x] Multi-tab workspace (`Ctrl+P` / `Ctrl+Y` / `Ctrl+W`), inline `[SAVE AS]` for unnamed buffers, multi-tab `Ctrl+Q` unsaved-changes handler & status-bar path shortener
 
 ### Planned
 - [ ] Regex pattern search
