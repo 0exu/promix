@@ -12,8 +12,14 @@ The purpose is to verify the functionality of new features, identify possible is
 
 | Test ID | Feature | Test Procedure | Expected Result | Status |
 |---|---|---|---|---|
-| TC-01 | Open File (Ctrl + O) | Press Ctrl + O | File opening option should appear | Not Run |
-| TC-02 | New File (Ctrl + N) | Press Ctrl + N | A new file should be created | Not Run |
+### Test Evidence
+
+#### TC-01: Open File (Ctrl + O)
+File selection dialog appeared successfully.<img width="1908" height="796" alt="Screenshot 2026-12-09 112338" src="https://github.com/user-attachments/assets/86e929c5-82d0-43df-bd73-dfd4d5fad592" />
+
+#### TC-02: New File (Ctrl + N)
+A new file was created and opened successfully.
+<img width="773" height="962" alt="Screenshot 2026-12-09 112227" src="https://github.com/user-attachments/assets/b8024108-b3d9-4d2f-be19-782f2e7612ca" />
 
 ### B. Search and Replace
 
