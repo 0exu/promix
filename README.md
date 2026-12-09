@@ -177,6 +177,7 @@ promix/
 
 ### Planned
 - [ ] Regex pattern search
+- [ ] Headless mode for server
 - [ ] LSP integration & autosuggestion
 - [ ] Custom user themes & configuration
 - [ ] Session persistence & crash-recovery backups
