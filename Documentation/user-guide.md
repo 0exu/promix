@@ -8,250 +8,334 @@
 
 ## Table of Contents
 
-1. [Introduction & Objectives](#1-introduction--objectives)
-2. [Installation & Launching Promix](#2-installation--launching-promix)
-3. [User Interface Overview](#3-user-interface-overview)
-4. [Core Editing, Navigation & Selection](#4-core-editing-navigation--selection)
-5. [Auto-Pairs & Smart Auto-Indentation](#5-auto-pairs--smart-auto-indentation)
-6. [Syntax Highlighting](#6-syntax-highlighting)
-7. [File Management & Safe Exit](#7-file-management--safe-exit)
-8. [Find & Replace](#8-find--replace)
-9. [Clipboard & Bracketed Paste](#9-clipboard--bracketed-paste)
-10. [Jump to Line](#10-jump-to-line)
-11. [Complete Keybindings Reference](#11-complete-keybindings-reference)
-12. [Troubleshooting & Planned Enhancements](#12-troubleshooting--planned-enhancements)
+1. [Introduction & Why Promix](#1-introduction--why-promix)
+2. [Installation, Updating & Launching](#2-installation-updating--launching)
+3. [2-Minute Quick Tutorial (For First-Time Users)](#3-2-minute-quick-tutorial-for-first-time-users)
+4. [Understanding the Promix Screen](#4-understanding-the-promix-screen)
+5. [Core Editing, Navigation & Selection](#5-core-editing-navigation--selection)
+6. [Auto-Pairs & Smart Auto-Indentation](#6-auto-pairs--smart-auto-indentation)
+7. [Syntax Highlighting](#7-syntax-highlighting)
+8. [File Management, Multi-Tab Workspace & Safe Exit](#8-file-management-multi-tab-workspace--safe-exit)
+9. [Find & Replace](#9-find--replace)
+10. [Clipboard & Bracketed Paste](#10-clipboard--bracketed-paste)
+11. [Jump to Line](#11-jump-to-line)
+12. [Practical Workflow Recipes](#12-practical-workflow-recipes)
+13. [Complete Keybindings Reference](#13-complete-keybindings-reference)
+14. [Troubleshooting & Planned Enhancements](#14-troubleshooting--planned-enhancements)
 
 ---
 
-## 1. Introduction & Objectives
+## 1. Introduction & Why Promix
 
-**Promix** is a fast, memory-safe, cross-platform terminal text editor built in **100% Pure Rust**. It is designed to create, edit, format, and manage plain text and source-code files directly inside your terminal with zero configuration overhead.
+**Promix** is a fast, memory-safe, cross-platform terminal text editor built in **100% Pure Rust**. Whether you are writing your first program, editing configuration files over SSH, or working across large source codebases, Promix gives you modern editor features directly inside your terminal with zero setup.
 
 ### Core Objectives
-- **Minimal Memory & Binary Footprint:** Compiles to a single self-contained native executable with low RAM usage and instant startup.
-- **No Artificial Line Limits:** Backed by a [`ropey`](https://docs.rs/ropey) UTF-8 B-tree rope text engine (`ropey 1.6.1`), enabling smooth editing and navigation across large files (`>100,000` lines).
-- **Intuitive Keybindings:** Uses familiar `Ctrl`-based shortcuts (`Ctrl+S` save, `Ctrl+Q` quit, `Ctrl+F` find, `Ctrl+O` open, `Ctrl+H` help) instead of complex modal setup.
-- **Cross-Platform Consistency:** Works consistently across Linux terminals, Alacritty, and Windows Terminal, with RAII terminal cleanup on exit or panic.
+- **Zero-Config Ergonomics:** Works right out of the box with familiar `Ctrl`-based shortcuts (`Ctrl+S` save, `Ctrl+Q` quit, `Ctrl+F` find, `Ctrl+O` open, `Ctrl+H` help)—no complex plugin configuration or modal learning curve required.
+- **Minimal Memory & Binary Footprint:** Compiles to a single self-contained native executable with low RAM overhead and instant startup.
+- **No Artificial Line Limits:** Backed by a [`ropey`](https://docs.rs/ropey) UTF-8 B-tree rope text engine (`ropey 1.6.1`), keeping editing and scrolling smooth even past `100,000` lines.
+- **Cross-Platform Consistency:** Runs consistently across Linux terminals, Alacritty, and Windows Terminal, with automatic RAII terminal restoration on normal exit or panic.
 
 ---
 
-## 2. Installation & Launching Promix
+## 2. Installation, Updating & Launching
 
-### Option A: Use Prebuilt Binaries
+### Option A: One-Command Linux Setup (Recommended on Linux)
 
-Standalone executables are provided under `Binary-library/ropey-build/`:
+Promix provides an automated Linux installer in [`setup-promix/setup-linux.sh`](../setup-promix/setup-linux.sh) that installs the latest stable release binary, desktop entry, icon, and updater command.
 
+**Prerequisites:** `curl`, `wget`, `jq`, and `sudo`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
+```
+
+**What this installs:**
+| Item | Path | Purpose |
+| :--- | :--- | :--- |
+| **Promix Binary** | `/usr/share/promix/promix` | Latest stable release executable |
+| **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater |
+| **CLI Commands** | `/usr/local/bin/promix`, `/usr/local/bin/promix-update` | Run `promix` or `promix-update` from any directory |
+| **App Icon & Menu Entry** | `/usr/share/promix/promix.png`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
+
+**Updating Promix anytime (Linux):**
+```bash
+promix-update
+```
+`promix-update` downloads the latest stable release to a temporary file and atomically swaps `/usr/share/promix/promix` only after a successful download—if anything fails, your existing binary stays untouched.
+
+**Uninstalling (if needed):**
+```bash
+sudo rm -rf /usr/share/promix /usr/local/bin/promix /usr/local/bin/promix-update /usr/share/applications/promix.desktop
+```
+
+---
+
+### Option B: Prebuilt Binaries (Linux & Windows)
+
+Ready-to-run executables are included directly in the repository under [`Binary-library/ropey-build/`](../Binary-library/ropey-build):
 - **Linux:** `./Binary-library/ropey-build/promix`
 - **Windows:** `.\Binary-library\ropey-build\promix.exe`
 
-### Option B: Build from Source
+---
 
-Requires the Rust toolchain (Edition 2024):
+### Option C: Build from Source
+
+Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
 ```bash
 git clone https://github.com/0exu/promix.git
 cd promix/code-part
 
-# Debug build (offline-capable using Cargo.lock)
-cargo build 
+# First build (fetches crates over the network; later builds can use --offline)
+cargo build
 
 # Optimized release build
-cargo build --release 
+cargo build --release
 ```
 
-The compiled binary is written to `code-part/target/release/promix` (or `promix.exe` on Windows).
+After the first build caches dependencies locally using `Cargo.lock`, you can rebuild completely offline anytime using `cargo build --offline` or `cargo build --release --offline`. The compiled binary is placed at `code-part/target/release/promix` (or `promix.exe` on Windows).
+
+---
 
 ### Command-Line Launch Modes
 
-Promix inspects its first CLI argument to determine the workspace root and startup mode:
+Promix checks its first argument to decide your workspace root and whether to open the file finder right away:
 
-| Command | Behavior |
-| :--- | :--- |
-| `promix` | Uses the current working directory as the workspace root and opens the **Fuzzy File Finder** immediately. |
-| `promix .` | Same as above: opens the current working directory in the **Fuzzy File Finder**. |
-| `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to that directory. |
-| `promix <file_path>` | Opens `<file_path>` directly in the editor (and sets the workspace root to its parent directory). If `<file_path>` does not exist yet, Promix opens a new empty buffer targeted at that path. |
+| Command | Behavior | Best For |
+| :--- | :--- | :--- |
+| `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
+| `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
+| `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it. | Jumping straight into another project folder |
+| `promix <file_path>` | Opens `<file_path>` directly (setting its parent folder as the workspace root). If the file does not exist yet, opens a fresh buffer targeting that path. | Editing or creating a specific file immediately |
 
 ---
 
-## 3. User Interface Overview
+## 3. 2-Minute Quick Tutorial (For First-Time Users)
 
-Promix renders a clean two-part terminal layout using `ratatui`:
+If this is your first time using Promix, follow these 6 steps to learn the entire daily workflow:
 
-### A. Editor Viewport
+1. **Launch in a folder:** Run `promix .` inside any project directory. The **Fuzzy File Finder** (`][FIND FILE][`) opens automatically.
+2. **Open or create a file:**
+   - Start typing a filename to filter the list, then press `Enter` to open it.
+   - Or press `Ctrl + N`, type `hello.rs` (or `notes.md`), and press `Enter` to create a brand-new file.
+3. **Write code effortlessly:** Type `fn main() {` and press `Enter`. Promix automatically closes `{}` and indents the inner line by 4 spaces.
+4. **Open a second file in a tab:** Press `Ctrl + O`, pick another file, and press `Enter`. A tab strip appears at the top! Switch tabs with `Ctrl + P` (previous) and `Ctrl + Y` (next).
+5. **Find text:** Press `Ctrl + F`, type a word to highlight every match across the file, press `Enter` to jump through matches, and press `Esc` when done.
+6. **Save and quit safely:** Press `Ctrl + S` to save the active tab (`🌿` disappears). Press `Ctrl + Q` to exit—if any tab still has unsaved edits, Promix lists them and asks whether to save all (`y`), discard all (`n`), or cancel (`Esc`).
+
+> **Tip:** Forgot a shortcut? Press `Ctrl + H` anytime to pop open the built-in **`][KEYBINDINGS][`** cheat sheet!
+
+---
+
+## 4. Understanding the Promix Screen
+
+Promix keeps the screen clean and distraction-free using a three-region layout rendered by `ratatui`:
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│  main.rs 🌿 │ README.md │ Cargo.toml                                             │ ← Tab Strip (appears when 2+ tabs are open)
+├──────────────────────────────────────────────────────────────────────────────────┤
+│   1  fn main() {                                                                 │
+│   2      println!("Hello, Promix!");█                                            │ ← Editor Viewport (Line Gutter + Syntax Highlight + Active Line)
+│   3  }                                                                           │
+│                                                                                  │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ [PROMIX][☯]  🌿 [➤] …/code-part/src/main.rs         [LN ➤ 2][COL ➤ 33] [04:45 PM]│ ← Dual-Zone Status Bar
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### A. Tab Strip (Top Row — Shown When 2+ Tabs Exist)
+- Lists every open tab by filename (or `[No name]` for unnamed buffers).
+- Highlights the active tab in blue and marks any tab containing unsaved changes with `🌿`.
+
+### B. Editor Viewport (Center Area)
 - **Rounded Frame:** Clean bordered workspace (`BorderType::Rounded`).
-- **Line-Number Gutter:** Automatically scales its digit width to the total line count of the active file.
-- **Active Cursor Line & Block Cursor:** Highlights the full row containing the cursor and renders a reversed block cursor inside the text layer so modal dialogs always layer cleanly on top.
-- **Selection & Search Highlights:** Visually distinguishes selected ranges (`LightBlue` background) and live search matches (warm yellow highlight with dark foreground).
+- **Dynamic Line-Number Gutter:** Automatically widens as your file grows past 10, 100, 1,000, or 100,000+ lines.
+- **Active Cursor Line & Reversed Block Cursor:** Highlights the full row containing the cursor and draws the block cursor inside the text layer so modal overlays always cover it cleanly.
+- **Visual Highlights:** Clearly distinguishes selected text (`LightBlue` background) and live search matches (warm yellow highlight with dark text).
 
-### B. Dual-Zone Status Bar
-Located along the bottom row of the terminal:
+### C. Dual-Zone Status Bar (Bottom Row)
 - **Left Zone:**
   - `[PROMIX][☯]` identity badge.
-  - `🌿` dirty indicator shown whenever the buffer has unsaved modifications.
-  - Active prompt indicator when running **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), **Save As** (`[SAVE AS]`), or **Jump to Line** (`[JUMP TO]`).
-  - Auto-expiring status notifications (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[PROMIX][➤ Saved ...]`), falling back to `[➤] <filename>` once expired. Long file paths are smartly shortened (`…/<parent>/<file>`, bare `<file>`, or left-truncated with `…`) to fit narrow terminal widths cleanly.
+  - `🌿` dirty indicator whenever the active tab has unsaved changes.
+  - Active inline prompt when using **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), **Save As** (`[SAVE AS]`), or **Jump to Line** (`[JUMP TO]`).
+  - Auto-expiring status messages (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[TAB]`, `[PROMIX][➤ Saved ...]`), returning to `[➤] <path>` once expired.
+  - **Smart Path Shortening:** Long paths automatically adapt to narrow terminals—showing the full path when it fits, then `…/<parent>/<file>`, then the bare filename, or left-truncating with `…`.
 - **Right Zone:**
-  - Live 1-based cursor coordinates: `[LN ➤ <row>][COL ➤ <col>]`.
+  - 1-based cursor coordinates: `[LN ➤ <row>][COL ➤ <col>]`.
   - Live 12-hour local clock: `[HH:MM AM/PM]`.
 
-### C. Modal Overlays
-- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered reference popup listing active editor shortcuts. Press `Esc` or `Ctrl + H` to dismiss.
-- **`][FIND FILE][` (`Ctrl + O`):** Centered fuzzy file finder powered by `nucleo`.
-- **`][WARNING][` (`Ctrl + Q` when unsaved):** Centered quit-confirmation dialog preventing accidental data loss.
+### D. Modal Overlays
+- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered reference popup of active shortcuts. Press `Esc` or `Ctrl + H` to close.
+- **`][FIND FILE][` (`Ctrl + O`):** Centered `nucleo` fuzzy file finder showing `<matched>/<total>` file counts.
+- **`][WARNING][` (`Ctrl + Q` when unsaved):** Centered quit-confirmation popup listing unsaved tabs before exit.
 
 ---
 
-## 4. Core Editing, Navigation & Selection
+## 5. Core Editing, Navigation & Selection
 
 ### Cursor Movement
-- **Character Movement:** `Left` / `Right` / `Up` / `Down` arrow keys. Moving vertically preserves a preferred column (`preferred_col`) across shorter lines.
+- **Character Movement:** `Left` / `Right` / `Up` / `Down` arrow keys. Moving vertically remembers your preferred column (`preferred_col`) across shorter lines.
 - **Word Movement:** `Ctrl + Left` jumps backward by word; `Ctrl + Right` jumps forward by word.
-- **Line & Document Bounds:** `Home` / `End` move to the start/end of the current line; `Ctrl + Home` / `Ctrl + End` jump to the very beginning or end of the file.
-- **Page Scrolling:** `PageUp` / `PageDown` move by one viewport height.
+- **Line & Document Bounds:** `Home` / `End` jump to the start/end of the current line; `Ctrl + Home` / `Ctrl + End` jump to the very beginning or end of the file.
+- **Page Scrolling:** `PageUp` / `PageDown` scroll by one viewport height.
 
 ### Selection
-- **Keyboard Selection:** Hold `Shift` with any navigation key (`Left`, `Right`, `Up`, `Down`, `Ctrl+Left`, `Ctrl+Right`, `Home`, `End`, `Ctrl+Home`, `Ctrl+End`, `PageUp`, `PageDown`) to start or extend a selection.
+- **Keyboard Selection:** Hold `Shift` with any movement key (`Left`, `Right`, `Up`, `Down`, `Ctrl+Left`, `Ctrl+Right`, `Home`, `End`, `Ctrl+Home`, `Ctrl+End`, `PageUp`, `PageDown`) to start or extend a selection.
 - **Select All:** `Ctrl + A` selects the entire document.
 - **Clear Selection:** `Esc` cancels the active selection.
 
 ### Editing, Tab Stops & Undo/Redo
-- **Insertion & Deletion:** Standard typing, `Enter` to insert a newline, `Backspace` / `Delete` for single-character or selection deletion (handling `\r\n` CRLF pairs cleanly).
+- **Insertion & Deletion:** Standard typing, `Enter` for newlines, `Backspace` / `Delete` for single-character or selection deletion (handling `\r\n` CRLF pairs cleanly).
 - **Word Deletion:** `Ctrl + Backspace` deletes the previous word; `Ctrl + Delete` deletes the next word.
 - **Smart Tab Stops:** Pressing `Tab` inserts spaces up to the next 4-column tab stop (`TAB_LEN = 4`).
-- **Coalesced Undo / Redo:** `Ctrl + Z` reverts changes and `Ctrl + R` reapplies them, backed by up to `100` Rope snapshots with `500 ms` edit coalescing for smooth typing history.
+- **Coalesced Undo / Redo:** `Ctrl + Z` reverts changes and `Ctrl + R` reapplies them, keeping up to `100` Rope snapshots with `500 ms` edit coalescing so fast typing undoes smoothly in logical chunks.
 
 ### Mouse Support
-Promix enables mouse capture while in the editor (automatically paused while modals or prompts are open):
-- **Left Click:** Moves the cursor to the exact character cell under the pointer (accounting for gutter width, horizontal scroll, tabs, and Unicode display widths).
+Mouse capture is active during normal editing (automatically paused while modals or prompts are open):
+- **Left Click:** Places the cursor at the exact character under the pointer (accounting for gutter width, horizontal scroll, tabs, and Unicode cell widths).
 - **Click & Drag:** Creates and extends a text selection across characters and lines.
 - **Scroll Wheel:** Scrolls vertically (`±1` line per tick) and horizontally (`±3` columns per tick).
 
 ---
 
-## 5. Auto-Pairs & Smart Auto-Indentation
+## 6. Auto-Pairs & Smart Auto-Indentation
 
-To keep plain-data or unknown formats predictable, Promix automatically enables **auto-pairs** and **auto-indentation** based on the opened file's extension:
+Promix automatically enables **auto-pairs** and **auto-indentation** for common text, markup, config, and programming file extensions (keeping raw/unknown files predictable):
 
 > **Supported Extensions:** `.txt`, `.md`, `.markdown`, `.log`, `.rs`, `.js`, `.ts`, `.tsx`, `.jsx`, `.c`, `.cpp`, `.h`, `.hpp`, `.go`, `.py`, `.json`, `.html`, `.css`, `.toml`, `.yaml`, `.yml`
 
 ### Auto-Pairs Behavior
-- **Delimiter Pairing:** Typing `(`, `[`, `{`, `"`, or `'` automatically inserts its matching closing character and places the cursor inside the pair.
-- **Smart Apostrophe Rule:** Typing `'` immediately after an alphanumeric character (for example, `don't`) inserts a single apostrophe without auto-pairing.
-- **Over-Typing Closers:** If the cursor is directly before a matching closing delimiter (`)`, `]`, `}`, `"`, `'`), typing that closing character moves the cursor past it instead of inserting a duplicate.
-- **Selection Wrapping:** If text is selected and you type an opening delimiter (`(`, `[`, `{`, `"`, `'`), Promix wraps the selected text inside the pair.
-- **Empty-Pair Backspace:** Pressing `Backspace` while positioned inside an empty pair removes both the opening and closing delimiters together.
+- **Delimiter Pairing:** Typing `(`, `[`, `{`, `"`, or `'` inserts its matching closing character and keeps your cursor inside the pair.
+- **Smart Apostrophe Rule:** Typing `'` right after an alphanumeric character (such as `don't` or `it's`) inserts a single apostrophe without auto-pairing.
+- **Over-Typing Closers:** When the cursor sits immediately before a matching closing delimiter (`)`, `]`, `}`, `"`, `'`), typing that closer steps over it instead of adding a duplicate.
+- **Selection Wrapping:** Select any text and type `(`, `[`, `{`, `"`, or `'` to wrap the selection inside the pair in one keystroke.
+- **Empty-Pair Backspace:** Pressing `Backspace` inside an empty pair removes both delimiters together.
 
 ### Smart Auto-Indentation Behavior
 When pressing `Enter`:
-- **Indent Preservation:** Copies the leading spaces or tabs of the current line onto the new line.
-- **Block Opening Indent:** If the text before the cursor ends with `(`, `[`, or `{`, the new line indents by an extra `4` spaces.
-- **Empty-Block Splitting:** Pressing `Enter` between an opening and closing pair (e.g., `{|}`) splits the block across three lines (`{\n    |\n}`), leaving the cursor indented inside and the closing delimiter aligned below.
-- **Closing Dedent:** If the text after the cursor starts with `)`, `]`, or `}`, Promix dedents the new line by one indent level (`4` spaces or trailing tab).
+- **Indent Preservation:** Copies leading spaces/tabs from the current line onto the next line.
+- **Block Opening Indent:** If the text before the cursor ends with `(`, `[`, or `{`, adds `4` extra spaces of indentation.
+- **Empty-Block Splitting:** Pressing `Enter` inside `{|}` (or `(|)` / `[|]`) expands it cleanly into three lines (`{\n    |\n}`), placing the cursor indented inside and aligning the closing bracket below.
+- **Closing Dedent:** If the text after the cursor begins with `)`, `]`, or `}`, dedents the new line by one level (`4` spaces or trailing tab).
 
 ---
 
-## 6. Syntax Highlighting
+## 7. Syntax Highlighting
 
 Promix provides incremental, language-aware syntax highlighting powered by `two-face` (`syntect-fancy`) using the embedded **`ColdarkDark`** theme:
 
-- **Automatic Language Detection:** Matches syntax rules by file extension or filename (e.g., `Cargo.toml`, `.rs`, `.py`, `.js`, `.ts`, `.c`, `.go`, `.md`, `.json`, `.yaml`, `.html`, `.css`). Files with `.txt` or `Plain Text` remain unstyled.
-- **Fast Viewport Caching:** Uses a `64`-line checkpoint cache (`SYNTAX_CHECKPOINT = 64`) that parses lazily only down to the visible bottom row and resumes cleanly while scrolling.
-- **Automatic Invalidation:** Editing, pasting, word deletion, search replacement, undo, and redo invalidate only the affected region from the edited line onward.
-- **Rich Text Attributes:** Applies RGB foreground colors along with bold, italic, and underline styling while preserving cursor-line, selection, and search-match highlights.
+- **Automatic Language Detection:** Recognizes languages by extension or filename (including `Cargo.toml`, `.rs`, `.py`, `.js`, `.ts`, `.c`, `.cpp`, `.go`, `.md`, `.json`, `.yaml`, `.html`, `.css`, and more). `.txt` and `Plain Text` files remain unstyled.
+- **Lazy 64-Line Checkpoint Cache:** Uses `SYNTAX_CHECKPOINT = 64` checkpoints to parse only down to the visible viewport bottom and resume instantaneously when scrolling large files.
+- **Incremental Invalidation:** Edits, pastes, word deletions, replacements, undo, and redo invalidate only the affected lines from the edit point downward.
+- **Style Composition:** Renders RGB foreground colors with bold, italic, and underline attributes while preserving cursor-line, selection, and search-match highlights.
 
 ---
 
-## 7. File Management, Tabs & Safe Exit
+## 8. File Management, Multi-Tab Workspace & Safe Exit
 
-### Tabs
-Promix keeps every open file in its own tab. The tab strip appears at the top once a second tab exists and marks tabs containing unsaved changes with `🌿`.
-- Opening or creating another file never replaces unsaved work: the current buffer stays untouched in its own tab.
-- The untouched startup buffer is reused for the first file instead of leaving an empty extra tab behind.
-- `Ctrl + P` and `Ctrl + Y` switch to the previous / next tab. `Ctrl + PageUp` / `Ctrl + PageDown` also work.
-- `Ctrl + W` closes the active tab. Dirty tabs are protected until saved, and the last tab cannot be closed.
+### Multi-Tab Workspace (`Ctrl + P` / `Ctrl + Y` / `Ctrl + W`)
+Promix keeps every open file in its own independent tab:
+- **Automatic Tab Strip:** Appears across the top row as soon as 2 or more tabs are open, marking dirty tabs with `🌿`.
+- **Smart Buffer Reuse:** Opening or creating your first file replaces an untouched empty startup buffer so no spare blank tab is left behind. Opening a file that is already open switches straight to its tab instead of duplicating it.
+- **Switching Tabs:** Press **`Ctrl + P`** for the previous tab or **`Ctrl + Y`** for the next tab (`Ctrl + Shift + Tab` / `Ctrl + Tab` and `Ctrl + PageUp` / `Ctrl + PageDown` also work).
+- **Closing Tabs (`Ctrl + W`):** Closes the active tab. Promix refuses to close a tab with unsaved edits (`[UNSAVED][➤ Save before closing this tab]`) and protects the last remaining tab.
 
 ### Fuzzy File Finder (`Ctrl + O`)
-Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file picker scoped to the workspace root:
-- Automatically skips noisy build/VCS directories: `.git`, `.hg`, `.svn`, `target`, `node_modules`, `.venv`, `dist`, `build`, and `__pycache__`.
+Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file picker scoped to your workspace root:
+- Automatically skips build and VCS directories: `.git`, `.hg`, `.svn`, `target`, `node_modules`, `.venv`, `dist`, `build`, and `__pycache__`.
 - Uses smart case matching (`CaseMatching::Smart`) and Unicode normalization (`Normalization::Smart`).
-- Displays live match counts (`matched/total`) in the title bar (`][FIND FILE][`).
-- **Tabs:** Selecting a file opens it in a new tab, so any unsaved buffer in the current tab stays exactly as it was.
+- Displays live `<matched>/<total>` counts in the `][FIND FILE][` title bar.
+- Selecting a file opens it in a **new tab** (or switches to it if already open), leaving unsaved work in other tabs untouched.
 
 ### Creating a New File (`Ctrl + N`)
-Press `Ctrl + N` (either from the main editor or directly inside the Fuzzy File Finder):
+Press `Ctrl + N` (either from the editor or directly inside the Fuzzy File Finder):
 - Prompts `[NEW FILE][➤ ...]` on the status bar.
-- Supports filenames or relative nested paths (e.g., `src/utils/mod.rs`); missing parent directories are created automatically.
-- Opens the newly created file immediately (or loads it if it already exists), enabling syntax highlighting and auto-pairs/auto-indent based on its extension.
-- **Tabs:** The file opens in a new tab unless the current tab is still the empty startup buffer. An unsaved buffer is kept open in its own tab.
+- Accepts a filename or nested relative path (e.g., `src/utils/mod.rs`), automatically creating missing parent directories.
+- Opens the new file in a new tab (or reuses the empty startup buffer) and enables syntax highlighting and auto-pairs/auto-indent based on its extension.
 
-### Saving (`Ctrl + S`)
-- Streams the Rope buffer directly to disk via `io::BufWriter` and `rope.write_to()`, avoiding extra full-file string allocations.
-- Clears the `🌿` dirty indicator and displays `[PROMIX][➤ Saved <path>]` on success, or reports the OS error in the status bar on failure without crashing.
-- If the current tab has no filename yet, Promix shows `[SAVE AS][➤ ...]` instead. Type a name (relative paths allowed) and press `Enter` to write the buffer there; `Esc` cancels.
+### Saving & Inline Save-As (`Ctrl + S`)
+- **Named Tabs:** Streams the Rope buffer directly to disk via `io::BufWriter` and `rope.write_to()`, clearing the `🌿` dirty marker and showing `[PROMIX][➤ Saved <path>]`.
+- **Unnamed Tabs (`[SAVE AS]`):** Pressing `Ctrl + S` on an unnamed buffer opens `[SAVE AS][➤ ...]` on the status bar. Type a filename or relative path and press `Enter` to create and save it; press `Esc` to cancel.
 
 ### Safe Exit (`Ctrl + Q`)
-- If no unsaved changes exist in any tab, `Ctrl + Q` exits immediately and restores the terminal state (disabling bracketed paste and mouse capture via `TerminalFeatures::drop`).
-- If any tab is dirty (`🌿`), `Ctrl + Q` opens the **`][WARNING][`** modal, which lists every unsaved tab by number and name:
-  - **`y` / `Y`:** Save all dirty named tabs, then ask for a name for each unnamed tab before quitting. If a save fails, quitting stops and the error is displayed.
-  - **`n` / `N`:** Discard all unsaved changes and quit immediately.
-  - **`Esc`:** Cancel quit and return to editing.
-- `Ctrl + Q` also works while the file picker, Find & Replace bar, a prompt, or the help overlay is open.
+`Ctrl + Q` works globally—even while the file picker, Find & Replace bar, a prompt, or the help menu is open:
+- **All Tabs Clean:** Exits immediately and restores terminal modes (`TerminalFeatures::drop`).
+- **Unsaved Tabs Present:** Opens the **`][WARNING][`** modal listing unsaved tabs by number and name (up to 5 listed explicitly, plus overflow count):
+  - **`y` / `Y`:** Saves all dirty named tabs, then prompts `[SAVE AS]` tab-by-tab for any unnamed dirty tabs before quitting. If a save fails, Promix stays open and displays the error.
+  - **`n` / `N`:** Discards all unsaved changes and exits immediately.
+  - **`Esc`:** Cancels quit and returns to editing.
 
 ---
 
-## 8. Find & Replace
+## 9. Find & Replace
 
-Promix supports live highlighted search and replacement powered internally by `regex` (matching literal queries safely with `regex::escape`):
+Promix highlights matches live across the active buffer (matching literal queries safely via `regex::escape`):
 
 ### Step-by-Step Find & Replace (`Ctrl + F`)
-1. Press `Ctrl + F` to open the inline `[FIND]` prompt on the status bar.
-2. Type your search text—all non-overlapping matches across the buffer highlight immediately, with the match count (`[N×]`) shown on the status bar.
+1. Press `Ctrl + F` to open `[FIND]` on the status bar.
+2. Type your search query—all non-overlapping matches highlight immediately and the match count (`[N×]`) appears on the status bar.
 3. Press `Enter` in the **Find** field to jump to the next match (`[current/total]`, wrapping around the file).
 4. Press `Tab` (or `Shift + Tab`) to switch to the **Replace** field (`query → replacement`).
-5. Press `Enter` in the **Replace** field to replace the currently selected match and advance to the next match.
+5. Press `Enter` in the **Replace** field to replace the current match and advance to the next one.
 
 ### Global Find & Replace (`Ctrl + G`)
-1. Press `Ctrl + G` to open the `[GLOBAL]` prompt.
-2. Type the query to highlight all matches across the file.
-3. Press `Enter` (or `Tab`) to switch to the **Replace** field.
-4. Type the replacement string (or leave it empty to delete matches) and press `Enter` to replace **all** occurrences in one pass (processed bottom-up so character offsets stay accurate).
+1. Press `Ctrl + G` to open `[GLOBAL]`.
+2. Type your search query to highlight every match across the file.
+3. Press `Enter` (or `Tab`) to move to the **Replace** field.
+4. Enter the replacement text (or leave empty to delete all matches) and press `Enter` to replace **all** occurrences in one bottom-up pass.
 
 ### Case Sensitivity & Cancel
-- **`Ctrl + E`:** Toggles between case-insensitive mode (`[FIND]` / `[GLOBAL]`) and exact case-sensitive mode (`[EXACT]` / `[GLOBAL-EXACT]`) while the Find/Replace bar is open.
-- **`Esc`:** Closes Find/Replace, clears search match highlights, and restores normal editing.
+- **`Ctrl + E`:** Toggles between case-insensitive mode (`[FIND]` / `[GLOBAL]`) and exact case-sensitive mode (`[EXACT]` / `[GLOBAL-EXACT]`) while Find/Replace is open.
+- **`Esc`:** Closes Find/Replace, clears match highlights, and restores normal editing.
 
 ---
 
-## 9. Clipboard & Bracketed Paste
+## 10. Clipboard & Bracketed Paste
 
-- **Copy (`Ctrl + C`):** Copies the currently selected text to the system clipboard via `arboard`. If a native clipboard daemon is unavailable (such as headless servers or SSH sessions), Promix automatically falls back to sending an **OSC 52** ANSI escape sequence (`\x1b]52;c;<base64>\x07`, up to `100,000` Base64 bytes).
-- **Paste (`Ctrl + V` or Terminal Paste):** Reads from `arboard` on `Ctrl + V` or handles terminal bracketed paste events (`Event::Paste`). Line endings (`\r\n` and `\r`) are automatically normalized to `\n` before insertion.
-- **Prompt Paste Support:** Pasting while the Fuzzy File Finder or New File prompt is open inserts single-line text directly into the active input field.
+- **Copy (`Ctrl + C`):** Copies selected text to the OS clipboard via `arboard`. If no native clipboard daemon is available (such as SSH sessions or headless servers), Promix automatically falls back to an **OSC 52** terminal escape sequence (`\x1b]52;c;<base64>\x07`, up to `100,000` Base64 bytes).
+- **Paste (`Ctrl + V` or Terminal Paste):** Reads from `arboard` on `Ctrl + V` or handles terminal bracketed paste (`Event::Paste`). Line endings (`\r\n` and `\r`) are normalized to `\n` automatically.
+- **Prompt Paste Support:** Pasting while the Fuzzy File Finder or New File / Save As prompt is open inserts single-line text into the prompt.
 
 ---
 
-## 10. Jump to Line
+## 11. Jump to Line
 
 1. Press `Ctrl + J` to open `[JUMP TO][➤ (1-<total>): █]` on the status bar.
-2. Enter a 1-based line number (digits only, up to 9 digits).
-3. Press `Enter` to jump directly to the start of that line (`[JUMPED-ON][➤ <n>]`). Out-of-range or empty inputs display a validation message without moving the cursor.
+2. Type a 1-based line number (digits only, up to 9 digits).
+3. Press `Enter` to jump to the start of that line (`[JUMPED-ON][➤ <n>]`). Invalid or out-of-range values show a status warning without moving the cursor.
 4. Press `Esc` to cancel.
 
 ---
 
-## 11. Complete Keybindings Reference
+## 12. Practical Workflow Recipes
+
+### How do I rename a word across an entire file?
+Press `Ctrl + G`, type the old name, press `Enter`, type the new name, and press `Enter`. If casing matters (e.g., `User` vs `user`), press `Ctrl + E` before replacing to toggle `[GLOBAL-EXACT]`.
+
+### How do I wrap existing text in quotes or brackets?
+Select the word or phrase (`Shift + Left/Right` or mouse drag), then press `"`, `'`, `(`, `[`, or `{`. Promix wraps the selection automatically on supported file extensions.
+
+### How do I edit two files and compare them without saving yet?
+Open the first file, press `Ctrl + O` to open the second file in a new tab, and switch back and forth with `Ctrl + P` / `Ctrl + Y`. Unsaved tabs stay safe with `🌿` markers until you press `Ctrl + S` or quit with `Ctrl + Q`.
+
+### How do I save a buffer I started without a filename?
+Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—type a filename like `notes.md` or `src/helper.rs` and press `Enter`.
+
+---
+
+## 13. Complete Keybindings Reference
 
 ### Main Editor Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + S` | Save current tab (prompts for a name if unnamed) |
-| `Ctrl + Q` | Quit (warning lists every unsaved tab if any) |
+| `Ctrl + S` | Save active tab (`[SAVE AS]` prompt if unnamed) |
+| `Ctrl + Q` | Quit globally (lists every unsaved tab if any are dirty) |
 | `Ctrl + O` | Open file in a new tab via `nucleo` Fuzzy File Finder |
 | `Ctrl + N` | Create a new file in a new tab |
-| `Ctrl + P` / `Ctrl + Y` | Previous / next tab (also `Ctrl + PageUp` / `Ctrl + PageDown`) |
-| `Ctrl + W` | Close current tab (dirty tabs are protected) |
+| `Ctrl + P` / `Ctrl + Y` | Previous / next tab (also `Ctrl+Shift+Tab`/`Ctrl+Tab`, `Ctrl+PgUp`/`PgDn`) |
+| `Ctrl + W` | Close current tab (dirty tabs and the last tab are protected) |
 | `Ctrl + F` | Open Find & step-Replace bar |
 | `Ctrl + G` | Open Global Find & Replace bar |
 | `Ctrl + J` | Jump to line number |
@@ -294,11 +378,12 @@ Promix supports live highlighted search and replacement powered internally by `r
 
 ---
 
-## 12. Troubleshooting & Planned Enhancements
+## 14. Troubleshooting & Planned Enhancements
 
 ### Practical Tips
-- **Clipboard over SSH / Headless Terminals:** Ensure your local terminal emulator supports **OSC 52** clipboard sequences if copying from a remote machine without an X11/Wayland clipboard daemon.
-- **Saving a Buffer Opened Without a Filename:** `Ctrl + S` on an unnamed tab now opens `[SAVE AS][➤ ...]`; type a path and press `Enter`. When quitting, choosing `y` also asks for a name for every unnamed dirty tab before exiting.
+- **Linux Setup Script Fails on Missing Command:** `setup-linux.sh` requires `curl`, `wget`, `jq`, and `sudo`. Install any missing package with your distro's package manager (for example, `sudo apt install curl wget jq` or `sudo pacman -S curl wget jq`) and re-run the installer.
+- **First Source Build Offline Error:** Running `cargo build --offline` on a brand-new machine before crates are cached will fail. Run `cargo build` or `cargo build --release` once with internet access; all later builds work with `--offline`.
+- **Clipboard over SSH / Headless Terminals:** Ensure your local terminal emulator supports **OSC 52** clipboard sequences when copying from a remote machine without an X11/Wayland clipboard daemon.
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
 
 ### Planned Roadmap

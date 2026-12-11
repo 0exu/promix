@@ -37,14 +37,28 @@
 
 ## Quick Start
 
-### Option 1: Prebuilt Release Binaries
+### Option 1: Linux One-Command Setup (Recommended for Linux)
+
+Installs the latest stable release binary, desktop launcher (`promix.desktop`), icon, and the `promix-update` updater command (`requires curl, wget, jq, sudo`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
+```
+
+Once installed, launch with `promix` and update anytime with:
+
+```bash
+promix-update
+```
+
+### Option 2: Prebuilt Release Binaries
 
 Standalone executables for Linux and Windows are included directly in [`Binary-library/ropey-build/`](./Binary-library/ropey-build):
 
 - **Linux:** `./Binary-library/ropey-build/promix`
 - **Windows:** `.\Binary-library\ropey-build\promix.exe`
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
@@ -53,11 +67,11 @@ Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 
 git clone https://github.com/0exu/promix.git
 cd promix/code-part
 
-# Debug & test build (offline-capable via Cargo.lock)
-cargo build 
+# First build (downloads crates; subsequent builds can pass --offline)
+cargo build
 
 # Optimized release build
-cargo build --release 
+cargo build --release
 ```
 
 The compiled release binary will be available at `code-part/target/release/promix` (or `promix.exe` on Windows).
@@ -155,7 +169,8 @@ promix/
 │   └── src/
 │       ├── main.rs         # CLI entry, multi-tab state, Save-As/quit guard, Nucleo picker, Find/Replace & UI
 │       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
-├── Documentation/          # Version documentation notes
+├── Documentation/          # User guide and detailed documentation
+├── setup-promix/           # Linux installer, updater (promix-update) & .desktop entry
 ├── Ui-components/          # Project logos and branding assets
 ├── plan-files/             # Architecture plans, proposal, testing checklist & report
 ├── LICENSE                 # BSD 3-Clause License
