@@ -54,10 +54,10 @@ git clone https://github.com/0exu/promix.git
 cd promix/code-part
 
 # Debug & test build (offline-capable via Cargo.lock)
-cargo build --offline
+cargo build 
 
 # Optimized release build
-cargo build --release --offline
+cargo build --release 
 ```
 
 The compiled release binary will be available at `code-part/target/release/promix` (or `promix.exe` on Windows).
