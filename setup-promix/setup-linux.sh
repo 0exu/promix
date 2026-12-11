@@ -9,7 +9,7 @@ ADIR="/usr/share/applications"
 BIN_DIR="/usr/local/bin"
 DESKTOP_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix.desktop"
 UPDATE_FILE_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix-update.sh"
-LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.png"
+LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.svg"
 WIDTH=40
 TMP="$(mktemp)"
 LOGO_TMP="$(mktemp)"
@@ -84,7 +84,7 @@ sudo install -m 755 "$TMP" "$DIR/$ASSET"
 
 say + "Downloading the logo..."
 if download "$LOGO_URL" "$LOGO_TMP" && [ -s "$LOGO_TMP" ]; then
-  sudo install -m 644 "$LOGO_TMP" "$DIR/promix.png"
+  sudo install -m 644 "$LOGO_TMP" "$DIR/promix.svg"
 else
   say '!' "Could not fetch the logo (continuing without it)"
 fi
