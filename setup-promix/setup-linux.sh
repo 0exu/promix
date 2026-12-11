@@ -6,12 +6,15 @@ REPO="0exu/promix"
 ASSET="promix"
 DIR="/usr/share/promix"
 ADIR="/usr/share/applications"
+BIN_DIR="/usr/local/bin"
 DESKTOP_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix.desktop"
+UPDATE_FILE_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix-update.sh"
 LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.png"
 WIDTH=40
 TMP="$(mktemp)"
 LOGO_TMP="$(mktemp)"
-trap 'rm -f "$TMP" "$LOGO_TMP"' EXIT
+UPDATE_TMP="$(mktemp)"
+trap 'rm -f "$TMP" "$LOGO_TMP" "$UPDATE_TMP"' EXIT
 
 say() { echo -e "\033[1;31m[$1][🌿]:\033[0m $2"; }
 
@@ -65,6 +68,22 @@ else
   say '!' "Could not fetch the logo (continuing without it)"
 fi
 
+say + "Downloading the update script..."
+HAVE_UPDATER=0
+if wget -q -O "$UPDATE_TMP" "$UPDATE_FILE_URL" && [ -s "$UPDATE_TMP" ]; then
+  sudo install -m 755 "$UPDATE_TMP" "$DIR/promix-update.sh"
+  HAVE_UPDATER=1
+else
+  say '!' "Could not fetch promix-update.sh (update command skipped)"
+fi
+
+say + "Linking commands..."
+sudo mkdir -p "$BIN_DIR"
+sudo ln -sf "$DIR/$ASSET" "$BIN_DIR/promix"
+if [ "$HAVE_UPDATER" -eq 1 ]; then
+  sudo ln -sf "$DIR/promix-update.sh" "$BIN_DIR/promix-update"
+fi
+
 say + "Application setup time..."
 if sudo wget -q -O "$ADIR/promix.desktop" "$DESKTOP_URL"; then
   sudo chmod 644 "$ADIR/promix.desktop"
@@ -72,4 +91,4 @@ else
   say '!' "Could not fetch promix.desktop (app menu entry skipped)"
 fi
 
-say = "I am done..."
+say = "I am done... run 'promix' to start, 'promix-update' to update."
