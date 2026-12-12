@@ -1597,7 +1597,7 @@ fn render(
         let filename = match tab.path.as_deref() {
             Some(path) => shorten_path(
                 path,
-                (left_area.width.saturating_sub(22) as usize).clamp(8, 48),
+                (left_area.width.saturating_sub(22) as usize).clamp(8, 20), //this is the path size helper
             ),
             None => "[No name!]".to_string(),
         };
@@ -1734,7 +1734,7 @@ fn render_picker(frame: &mut Frame, picker: &Picker, area: Rect) {
     let fg = Color::Rgb(205, 214, 244);
     let dim = Color::Rgb(147, 153, 178);
     let accent = Color::Rgb(137, 180, 250);
-    let popup_area = centered_rect(70, 30, area);
+    let popup_area = centered_rect(100, 30, area);
     frame.render_widget(Clear, popup_area);
 
     let block = Block::bordered()

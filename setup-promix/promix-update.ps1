@@ -2,7 +2,11 @@
 # promix-update: update Promix to the latest stable release (Windows)
 $ErrorActionPreference = "Stop"
 
-$Url = "https://github.com/0exu/promix/releases/latest/download/promix.exe"
+$Repo = "0exu/promix"
+$Asset = "promix.exe"
+$Url = ""
+$ExpectedSha = ""
+[long]$TotalSize = 0
 $Dir = Join-Path $env:LOCALAPPDATA "Promix"
 $File = "promix.exe"
 $Width = 40
@@ -28,11 +32,66 @@ function Draw-Progress {
     Write-Host -NoNewline ("`r[{0}>{1}] {2}%   " -f $bar, $pad, $PctText) -ForegroundColor Red
 }
 
+function Get-CurlExe {
+    $c = Get-Command "curl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $c) {
+        $c = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    return $c
+}
+
+function Get-Aria2Exe {
+    $a = Get-Command "aria2c.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $a) {
+        $a = Get-Command "aria2c" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    return $a
+}
+
+function Invoke-Aria2Download {
+    param([string]$DownloadUrl, [string]$DestPath)
+
+    $aria2 = Get-Aria2Exe
+    if ($null -eq $aria2) { return $false }
+
+    $destDir = Split-Path -Parent $DestPath
+    $destName = Split-Path -Leaf $DestPath
+    $ariaArgs = @(
+        "-x16", "-s16", "-k1M",
+        "--file-allocation=none", "--allow-overwrite=true", "--auto-file-renaming=false",
+        "--max-tries=3", "--retry-wait=2", "--timeout=30",
+        "--console-log-level=warn", "--summary-interval=0",
+        "-d", "`"$destDir`"", "-o", "`"$destName`"", "`"$DownloadUrl`""
+    )
+    try {
+        $proc = Start-Process -FilePath $aria2.Source -ArgumentList $ariaArgs -NoNewWindow -Wait -PassThru
+        if ($proc.ExitCode -eq 0 -and (Test-Path $DestPath) -and ((Get-Item $DestPath).Length -gt 0)) {
+            return $true
+        }
+        $script:LastDownloadError = "aria2c exited with code $($proc.ExitCode)"
+    } catch {
+        $script:LastDownloadError = $_.Exception.Message
+    }
+    return $false
+}
+
+function Test-PowerShellSyntax {
+    param([string]$Path)
+    try {
+        $tokens = $null
+        $parseErrors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
+        return ($parseErrors.Count -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Get-RemoteSize {
     param([string]$TargetUrl)
-    $curlCmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    $curlCmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $curlCmd) {
-        $curlCmd = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue
+        $curlCmd = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($null -ne $curlCmd) {
         try {
@@ -50,7 +109,7 @@ function Get-RemoteSize {
 }
 
 function Download-WithProgress {
-    param([string]$DownloadUrl, [string]$DestPath, [long]$KnownTotal = 0)
+    param([string]$DownloadUrl, [string]$DestPath, [long]$KnownTotal = 0, [switch]$PreferAria2)
 
     $script:LastDownloadError = ""
     $total = $KnownTotal
@@ -58,9 +117,22 @@ function Download-WithProgress {
         $total = Get-RemoteSize -TargetUrl $DownloadUrl
     }
 
-    $curlCmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($PreferAria2) {
+        if ($null -eq (Get-Aria2Exe)) {
+            Say "!" "aria2c not found; using curl (single connection, slower)"
+        } elseif (Invoke-Aria2Download -DownloadUrl $DownloadUrl -DestPath $DestPath) {
+            Draw-Progress $Width "100"
+            Write-Host ""
+            return $true
+        } else {
+            Write-Host ""
+            Say "!" "aria2c failed; falling back to curl"
+        }
+    }
+
+    $curlCmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $curlCmd) {
-        $curlCmd = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue
+        $curlCmd = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
 
     if ($null -ne $curlCmd) {
@@ -178,10 +250,57 @@ if (-not (Test-Path $Dir)) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 }
 
+Say "+" "Finding the latest stable release..."
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ReleaseUrl = "https://api.github.com/repos/$Repo/releases/latest"
+$Release = $null
+$curlCmd = Get-CurlExe
+if ($null -ne $curlCmd) {
+    try {
+        $apiArgs = @("-fsSL4", "--connect-timeout", "15", "--max-time", "25", "-H", "User-Agent: promix-update")
+        if ($env:OS -eq "Windows_NT") {
+            $apiArgs += "--ssl-revoke-best-effort"
+        }
+        $apiArgs += $ReleaseUrl
+        $json = & $curlCmd.Source @apiArgs 2>$null
+        if ($LASTEXITCODE -eq 2 -and $env:OS -eq "Windows_NT") {
+            $json = & $curlCmd.Source -fsSL4 --connect-timeout 15 --max-time 25 -H "User-Agent: promix-update" $ReleaseUrl 2>$null
+        }
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($json)) {
+            $Release = ($json -join "`n") | ConvertFrom-Json
+        }
+    } catch {
+        $Release = $null
+    }
+}
+if ($null -eq $Release) {
+    try {
+        $Release = Invoke-RestMethod -Uri $ReleaseUrl -Headers @{ "User-Agent" = "promix-update" } -TimeoutSec 25
+    } catch {
+        $Release = $null
+    }
+}
+
+if ($null -ne $Release -and $null -ne $Release.assets) {
+    $MatchAsset = $Release.assets | Where-Object { $_.name -eq $Asset } | Select-Object -First 1
+    if ($null -ne $MatchAsset -and -not [string]::IsNullOrWhiteSpace($MatchAsset.browser_download_url)) {
+        $Url = [string]$MatchAsset.browser_download_url
+        if ($null -ne $MatchAsset.size) { $TotalSize = [long]$MatchAsset.size }
+        if ($null -ne $MatchAsset.digest) {
+            $ExpectedSha = ([string]$MatchAsset.digest) -replace '^sha256:', ''
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Url)) {
+    # API rate-limited/down: use the stable latest/download URL instead
+    $Url = "https://github.com/$Repo/releases/latest/download/$Asset"
+    $ExpectedSha = ""
+}
+
 $Tmp = [System.IO.Path]::GetTempFileName()
 try {
     Say "+" "Starting download..."
-    $ok = Download-WithProgress -DownloadUrl $Url -DestPath $Tmp
+    $ok = Download-WithProgress -DownloadUrl $Url -DestPath $Tmp -KnownTotal $TotalSize -PreferAria2
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
         if (-not [string]::IsNullOrWhiteSpace($LastDownloadError)) {
             Say "!" "Download failed ($LastDownloadError), old file kept."
@@ -190,6 +309,18 @@ try {
         }
         [Environment]::ExitCode = 1
         return
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha)) {
+        $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
+        if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
+            Say "!" "Checksum mismatch - download corrupt, old file kept."
+            [Environment]::ExitCode = 1
+            return
+        }
+        Say "+" "Checksum OK."
+    } else {
+        Say "!" "No checksum available; skipping verification."
     }
 
     $magic = [System.IO.File]::ReadAllBytes($Tmp)[0..1]

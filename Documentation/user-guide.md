@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.3-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.1.4-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -43,17 +43,17 @@
 
 Promix provides an automated Linux installer in [`setup-promix/setup-linux.sh`](../setup-promix/setup-linux.sh) that installs the latest stable release binary, desktop entry, icon, and updater command.
 
-**Prerequisites:** `curl`, `wget`, `jq`, and `sudo`.
+**Prerequisites:** `curl`, `jq`, `sudo`, and `sha256sum` (optional: `aria2c` for 16-connection download acceleration).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
 ```
 
-**What this installs:**
+**What this installs & verifies:**
 | Item | Path | Purpose |
 | :--- | :--- | :--- |
-| **Promix Binary** | `/usr/share/promix/promix` | Latest stable release executable |
-| **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater |
+| **Promix Binary** | `/usr/share/promix/promix` | Latest stable release executable (SHA-256 verified) |
+| **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater (`bash -n` validated) |
 | **CLI Commands** | `/usr/local/bin/promix`, `/usr/local/bin/promix-update` | Run `promix` or `promix-update` from any directory |
 | **App Icon & Menu Entry** | `/usr/share/promix/promix.svg`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
 
@@ -61,7 +61,7 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 ```bash
 promix-update
 ```
-`promix-update` downloads the latest stable release to a temporary file and atomically swaps `/usr/share/promix/promix` only after a successful download—if anything fails, your existing binary stays untouched.
+`promix-update` downloads the latest stable release (`aria2c` 16-connection when installed, otherwise `curl` with automatic fallback if the GitHub API is rate-limited), verifies its SHA-256 checksum, and atomically swaps `/usr/share/promix/promix`—if anything fails, your existing binary stays untouched.
 
 **Uninstalling (if needed):**
 ```bash
@@ -72,7 +72,7 @@ sudo rm -rf /usr/share/promix /usr/local/bin/promix /usr/local/bin/promix-update
 
 ### Option B: One-Command Windows Setup (Recommended on Windows)
 
-Promix provides a native Windows PowerShell installer in [`setup-promix/setup-windows.ps1`](../setup-promix/setup-windows.ps1) and updater in [`setup-promix/promix-update.ps1`](../setup-promix/promix-update.ps1) that require **no Administrator/UAC prompt** and use built-in Windows tools (`curl.exe` + PowerShell).
+Promix provides a native Windows PowerShell installer in [`setup-promix/setup-windows.ps1`](../setup-promix/setup-windows.ps1) and updater in [`setup-promix/promix-update.ps1`](../setup-promix/promix-update.ps1) that require **no Administrator/UAC prompt** and use built-in Windows tools (`curl.exe` + PowerShell, with optional `aria2c` acceleration).
 
 **In Command Prompt (`cmd.exe`):**
 ```cmd
@@ -84,11 +84,11 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | iex
 ```
 
-**What this installs:**
+**What this installs & verifies:**
 | Item | Path | Purpose |
 | :--- | :--- | :--- |
-| **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release executable |
-| **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Safe atomic release updater usable from CMD & PowerShell |
+| **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release (SHA-256 & PE `MZ` verified) |
+| **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Syntax-checked atomic updater usable from CMD & PowerShell |
 | **User `PATH` Entry** | `%LOCALAPPDATA%\Promix` | Run `promix` and `promix-update` from any directory |
 | **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.ico`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu with the Promix icon |
 
@@ -196,14 +196,14 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
   - `🌿` dirty indicator whenever the active tab has unsaved changes.
   - Active inline prompt when using **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), **Save As** (`[SAVE AS]`), or **Jump to Line** (`[JUMP TO]`).
   - Auto-expiring status messages (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[TAB]`, `[PROMIX][➤ Saved ...]`), returning to `[➤] <path>` once expired.
-  - **Smart Path Shortening:** Long paths automatically adapt to narrow terminals—showing the full path when it fits, then `…/<parent>/<file>`, then the bare filename, or left-truncating with `…`.
+  - **Smart Path Shortening:** Long paths automatically adapt to compact terminal widths (clamped between `8` and `20` characters when idle)—showing the full path when it fits, then `…/<parent>/<file>`, then the bare filename, or left-truncating with `…` so `[LN][COL]` and the clock stay unobstructed.
 - **Right Zone:**
   - 1-based cursor coordinates: `[LN ➤ <row>][COL ➤ <col>]`.
   - Live 12-hour local clock: `[HH:MM AM/PM]`.
 
 ### D. Modal Overlays
 - **`][KEYBINDINGS][` (`Ctrl + H`):** Centered reference popup of active shortcuts. Press `Esc` or `Ctrl + H` to close.
-- **`][FIND FILE][` (`Ctrl + O`):** Centered `nucleo` fuzzy file finder showing `<matched>/<total>` file counts.
+- **`][FIND FILE][` (`Ctrl + O`):** Wide (`100 × 30`) centered `nucleo` fuzzy file finder showing `<matched>/<total>` file counts cleanly even for nested paths.
 - **`][WARNING][` (`Ctrl + Q` when unsaved):** Centered quit-confirmation popup listing unsaved tabs before exit.
 
 ---
@@ -417,13 +417,13 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 ## 14. Troubleshooting & Planned Enhancements
 
 ### Practical Tips
-- **Linux Setup Script Fails on Missing Command:** `setup-linux.sh` requires `curl`, `wget`, `jq`, and `sudo`. Install any missing package with your distro's package manager (for example, `sudo apt install curl wget jq` or `sudo pacman -S curl wget jq`) and re-run the installer.
+- **Linux Setup Script Fails on Missing Command:** `setup-linux.sh` and `promix-update.sh` require `curl`, `jq`, `sudo`, and `sha256sum` (and optionally `aria2c` for faster 16-connection downloads). Install any missing package with your distro's package manager (for example, `sudo apt install curl jq coreutils aria2` or `sudo pacman -S curl jq coreutils aria2`) and re-run the installer.
 - **First Source Build Offline Error:** Running `cargo build --offline` on a brand-new machine before crates are cached will fail. Run `cargo build` or `cargo build --release` once with internet access; all later builds work with `--offline`.
 - **Clipboard over SSH / Headless Terminals:** Ensure your local terminal emulator supports **OSC 52** clipboard sequences when copying from a remote machine without an X11/Wayland clipboard daemon.
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.3-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.1.4-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **Headless / Server Mode:** Dedicated server/headless execution workflow.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.

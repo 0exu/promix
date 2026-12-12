@@ -10,6 +10,7 @@ $LogoUrl = "https://raw.githubusercontent.com/$Repo/main/Ui-components/promix.ic
 $Width = 40
 $Leaf = [char]::ConvertFromUtf32(0x1F33F)
 $LastDownloadError = ""
+$ExpectedSha = ""
 
 try {
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -31,19 +32,79 @@ function Draw-Progress {
 }
 
 function Get-CurlExe {
-    $c = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    $c = Get-Command "curl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $c) {
-        $c = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue
+        $c = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     return $c
 }
 
+function Get-Aria2Exe {
+    $a = Get-Command "aria2c.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $a) {
+        $a = Get-Command "aria2c" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    return $a
+}
+
+function Invoke-Aria2Download {
+    param([string]$DownloadUrl, [string]$DestPath)
+
+    $aria2 = Get-Aria2Exe
+    if ($null -eq $aria2) { return $false }
+
+    $destDir = Split-Path -Parent $DestPath
+    $destName = Split-Path -Leaf $DestPath
+    $ariaArgs = @(
+        "-x16", "-s16", "-k1M",
+        "--file-allocation=none", "--allow-overwrite=true", "--auto-file-renaming=false",
+        "--max-tries=3", "--retry-wait=2", "--timeout=30",
+        "--console-log-level=warn", "--summary-interval=0",
+        "-d", "`"$destDir`"", "-o", "`"$destName`"", "`"$DownloadUrl`""
+    )
+    try {
+        $proc = Start-Process -FilePath $aria2.Source -ArgumentList $ariaArgs -NoNewWindow -Wait -PassThru
+        if ($proc.ExitCode -eq 0 -and (Test-Path $DestPath) -and ((Get-Item $DestPath).Length -gt 0)) {
+            return $true
+        }
+        $script:LastDownloadError = "aria2c exited with code $($proc.ExitCode)"
+    } catch {
+        $script:LastDownloadError = $_.Exception.Message
+    }
+    return $false
+}
+
+function Test-PowerShellSyntax {
+    param([string]$Path)
+    try {
+        $tokens = $null
+        $parseErrors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
+        return ($parseErrors.Count -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Download-WithProgress {
-    param([string]$DownloadUrl, [string]$DestPath, [long]$KnownTotal = 0)
+    param([string]$DownloadUrl, [string]$DestPath, [long]$KnownTotal = 0, [switch]$PreferAria2)
 
     $script:LastDownloadError = ""
     $total = $KnownTotal
     $curlCmd = Get-CurlExe
+
+    if ($PreferAria2) {
+        if ($null -eq (Get-Aria2Exe)) {
+            Say "!" "aria2c not found; using curl (single connection, slower)"
+        } elseif (Invoke-Aria2Download -DownloadUrl $DownloadUrl -DestPath $DestPath) {
+            Draw-Progress $Width "100"
+            Write-Host ""
+            return $true
+        } else {
+            Write-Host ""
+            Say "!" "aria2c failed; falling back to curl"
+        }
+    }
 
     if ($null -ne $curlCmd) {
         $errTmp = [System.IO.Path]::GetTempFileName()
@@ -196,23 +257,30 @@ try {
     if ($null -ne $Release -and $null -ne $Release.assets) {
         $MatchAsset = $Release.assets | Where-Object { $_.name -eq $Asset } | Select-Object -First 1
     }
-    if ($null -eq $MatchAsset -or [string]::IsNullOrWhiteSpace($MatchAsset.browser_download_url)) {
-        Say "!" "No stable release with an asset named '$Asset' found"
-        [Environment]::ExitCode = 1
-        return
-    }
 
-    $DownloadUrl = [string]$MatchAsset.browser_download_url
+    $DownloadUrl = ""
     [long]$TotalSize = 0
-    if ($null -ne $MatchAsset.size) {
-        $TotalSize = [long]$MatchAsset.size
+    if ($null -ne $MatchAsset -and -not [string]::IsNullOrWhiteSpace($MatchAsset.browser_download_url)) {
+        $DownloadUrl = [string]$MatchAsset.browser_download_url
+        if ($null -ne $MatchAsset.size) {
+            $TotalSize = [long]$MatchAsset.size
+        }
+        if ($null -ne $MatchAsset.digest) {
+            $ExpectedSha = ([string]$MatchAsset.digest) -replace '^sha256:', ''
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($DownloadUrl)) {
+        # API rate-limited/down: use the stable latest/download URL instead
+        Say "!" "API lookup failed; trying the stable latest download URL..."
+        $DownloadUrl = "https://github.com/$Repo/releases/latest/download/$Asset"
+        $ExpectedSha = ""
     }
 
     Say "+" "Setting up the place..."
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
     Say "+" "Starting the download..."
-    $ok = Download-WithProgress -DownloadUrl $DownloadUrl -DestPath $Tmp -KnownTotal $TotalSize
+    $ok = Download-WithProgress -DownloadUrl $DownloadUrl -DestPath $Tmp -KnownTotal $TotalSize -PreferAria2
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
         if (-not [string]::IsNullOrWhiteSpace($LastDownloadError)) {
             Say "!" "Download failed ($LastDownloadError), nothing was changed."
@@ -221,6 +289,18 @@ try {
         }
         [Environment]::ExitCode = 1
         return
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha)) {
+        $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
+        if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
+            Say "!" "Checksum mismatch, nothing was changed."
+            [Environment]::ExitCode = 1
+            return
+        }
+        Say "+" "Checksum OK."
+    } else {
+        Say "!" "No checksum available; skipping verification."
     }
 
     $magic = [System.IO.File]::ReadAllBytes($Tmp)[0..1]
@@ -251,9 +331,27 @@ try {
         Say "!" "Could not fetch the logo (continuing without it)"
     }
 
-    Say "+" "Downloading the update script..."
+    Say "+" "Updating the update command..."
     $HaveUpdater = $false
-    if ((Download-WithProgress -DownloadUrl $UpdateFileUrl -DestPath $UpdateTmp) -and ((Get-Item $UpdateTmp).Length -gt 0)) {
+    $UpdateOk = $false
+    $SelfPath = $PSCommandPath
+    if ([string]::IsNullOrWhiteSpace($SelfPath)) { $SelfPath = $MyInvocation.MyCommand.Path }
+    if (-not [string]::IsNullOrWhiteSpace($SelfPath)) {
+        $SelfDir = Split-Path -Parent $SelfPath
+        $LocalUpdate = Join-Path $SelfDir "promix-update.ps1"
+        if (Test-Path $LocalUpdate) {
+            Copy-Item -Force -Path $LocalUpdate -Destination $UpdateTmp
+            if (Test-PowerShellSyntax $UpdateTmp) { $UpdateOk = $true }
+        }
+    }
+    if (-not $UpdateOk) {
+        if ((Download-WithProgress -DownloadUrl $UpdateFileUrl -DestPath $UpdateTmp) -and
+            (Test-Path $UpdateTmp) -and ((Get-Item $UpdateTmp).Length -gt 0) -and
+            (Test-PowerShellSyntax $UpdateTmp)) {
+            $UpdateOk = $true
+        }
+    }
+    if ($UpdateOk) {
         $UpdatePs1 = Join-Path $Dir "promix-update.ps1"
         $UpdateCmd = Join-Path $Dir "promix-update.cmd"
         Copy-Item -Force -Path $UpdateTmp -Destination $UpdatePs1
@@ -261,7 +359,7 @@ try {
         [System.IO.File]::WriteAllText($UpdateCmd, $CmdBody, [System.Text.Encoding]::ASCII)
         $HaveUpdater = $true
     } else {
-        Say "!" "Could not fetch promix-update.ps1 (update command skipped)"
+        Say "!" "Could not fetch promix-update.ps1 (old one kept)"
     }
 
     Say "+" "Linking commands..."
