@@ -9,6 +9,7 @@ $UpdateFileUrl = "https://raw.githubusercontent.com/$Repo/main/setup-promix/prom
 $LogoUrl = "https://raw.githubusercontent.com/$Repo/main/Ui-components/promix.ico"
 $Width = 40
 $Leaf = [char]::ConvertFromUtf32(0x1F33F)
+$LastDownloadError = ""
 
 try {
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -29,22 +30,85 @@ function Draw-Progress {
     Write-Host -NoNewline ("`r[{0}>{1}] {2}%   " -f $bar, $pad, $PctText) -ForegroundColor Red
 }
 
+function Get-CurlExe {
+    $c = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($null -eq $c) {
+        $c = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue
+    }
+    return $c
+}
+
 function Download-WithProgress {
     param([string]$DownloadUrl, [string]$DestPath, [long]$KnownTotal = 0)
 
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $req = [System.Net.HttpWebRequest]::Create($DownloadUrl)
-    $req.UserAgent = "promix-setup"
-    $req.AllowAutoRedirect = $true
-    $req.Timeout = 15000
-    $req.ReadWriteTimeout = 30000
+    $script:LastDownloadError = ""
+    $total = $KnownTotal
+    $curlCmd = Get-CurlExe
 
+    if ($null -ne $curlCmd) {
+        $errTmp = [System.IO.Path]::GetTempFileName()
+        try {
+            $curlArgs = @("-fsSL4", "--connect-timeout", "15", "--retry", "2")
+            if ($env:OS -eq "Windows_NT") {
+                $curlArgs += "--ssl-revoke-best-effort"
+            }
+            $curlArgs += @("-o", "`"$DestPath`"", "`"$DownloadUrl`"")
+            $proc = Start-Process -FilePath $curlCmd.Source -ArgumentList $curlArgs -NoNewWindow -PassThru -RedirectStandardError $errTmp
+            $step = 0
+            while (-not $proc.HasExited) {
+                $cur = 0L
+                if (Test-Path $DestPath) {
+                    $cur = (Get-Item $DestPath -ErrorAction SilentlyContinue).Length
+                }
+                if ($total -gt 0) {
+                    $pct = [int][Math]::Min(100, [Math]::Floor(($cur * 100.0) / $total))
+                    $filled = [int][Math]::Floor(($pct * $Width) / 100.0)
+                    Draw-Progress $filled "$pct"
+                } else {
+                    $filled = $step % $Width
+                    $step++
+                    Draw-Progress $filled ">>"
+                }
+                Start-Sleep -Milliseconds 60
+            }
+            $proc.WaitForExit()
+            if ($proc.ExitCode -eq 2 -and $env:OS -eq "Windows_NT") {
+                $curlArgs = @("-fsSL4", "--connect-timeout", "15", "--retry", "2", "-o", "`"$DestPath`"", "`"$DownloadUrl`"")
+                $proc = Start-Process -FilePath $curlCmd.Source -ArgumentList $curlArgs -NoNewWindow -PassThru -RedirectStandardError $errTmp
+                $proc.WaitForExit()
+            }
+            if ($proc.ExitCode -eq 0 -and (Test-Path $DestPath) -and ((Get-Item $DestPath).Length -gt 0)) {
+                Draw-Progress $Width "100"
+                Write-Host ""
+                return $true
+            }
+            Write-Host ""
+            $errMsg = (Get-Content -Path $errTmp -Raw -ErrorAction SilentlyContinue)
+            if (-not [string]::IsNullOrWhiteSpace($errMsg)) {
+                $script:LastDownloadError = $errMsg.Trim()
+            } else {
+                $script:LastDownloadError = "curl exited with code $($proc.ExitCode)"
+            }
+        } catch {
+            Write-Host ""
+            $script:LastDownloadError = $_.Exception.Message
+        } finally {
+            if (Test-Path $errTmp) { Remove-Item -Force -Path $errTmp -ErrorAction SilentlyContinue }
+        }
+    }
+
+    # Fallback: .NET HttpWebRequest
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $resp = $null
     $inStream = $null
     $outStream = $null
     try {
+        $req = [System.Net.HttpWebRequest]::Create($DownloadUrl)
+        $req.UserAgent = "promix-setup"
+        $req.AllowAutoRedirect = $true
+        $req.Timeout = 30000
+        $req.ReadWriteTimeout = 60000
         $resp = $req.GetResponse()
-        $total = $KnownTotal
         if ($total -le 0 -and $resp.ContentLength -gt 0) {
             $total = [long]$resp.ContentLength
         }
@@ -54,12 +118,11 @@ function Download-WithProgress {
         [long]$cur = 0
         $step = 0
         $lastTick = [Environment]::TickCount
-
         while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
             $outStream.Write($buffer, 0, $read)
             $cur += $read
             $now = [Environment]::TickCount
-            if (($now - $lastTick) -ge 50) {
+            if (($now - $lastTick) -ge 60) {
                 if ($total -gt 0) {
                     $pct = [int][Math]::Min(100, [Math]::Floor(($cur * 100.0) / $total))
                     $filled = [int][Math]::Floor(($pct * $Width) / 100.0)
@@ -77,6 +140,7 @@ function Download-WithProgress {
         return $true
     } catch {
         Write-Host ""
+        $script:LastDownloadError = $_.Exception.Message
         return $false
     } finally {
         if ($null -ne $outStream) { $outStream.Dispose() }
@@ -101,10 +165,31 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ReleaseUrl = "https://api.github.com/repos/$Repo/releases/latest"
     $Release = $null
-    try {
-        $Release = Invoke-RestMethod -Uri $ReleaseUrl -Headers @{ "User-Agent" = "promix-setup" } -TimeoutSec 20
-    } catch {
-        $Release = $null
+    $curlCmd = Get-CurlExe
+    if ($null -ne $curlCmd) {
+        try {
+            $apiArgs = @("-fsSL4", "--connect-timeout", "15", "--max-time", "25", "-H", "User-Agent: promix-setup")
+            if ($env:OS -eq "Windows_NT") {
+                $apiArgs += "--ssl-revoke-best-effort"
+            }
+            $apiArgs += $ReleaseUrl
+            $json = & $curlCmd.Source @apiArgs 2>$null
+            if ($LASTEXITCODE -eq 2 -and $env:OS -eq "Windows_NT") {
+                $json = & $curlCmd.Source -fsSL4 --connect-timeout 15 --max-time 25 -H "User-Agent: promix-setup" $ReleaseUrl 2>$null
+            }
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($json)) {
+                $Release = ($json -join "`n") | ConvertFrom-Json
+            }
+        } catch {
+            $Release = $null
+        }
+    }
+    if ($null -eq $Release) {
+        try {
+            $Release = Invoke-RestMethod -Uri $ReleaseUrl -Headers @{ "User-Agent" = "promix-setup" } -TimeoutSec 25
+        } catch {
+            $Release = $null
+        }
     }
 
     $MatchAsset = $null
@@ -114,7 +199,7 @@ try {
     if ($null -eq $MatchAsset -or [string]::IsNullOrWhiteSpace($MatchAsset.browser_download_url)) {
         Say "!" "No stable release with an asset named '$Asset' found"
         [Environment]::ExitCode = 1
-    return
+        return
     }
 
     $DownloadUrl = [string]$MatchAsset.browser_download_url
@@ -129,16 +214,20 @@ try {
     Say "+" "Starting the download..."
     $ok = Download-WithProgress -DownloadUrl $DownloadUrl -DestPath $Tmp -KnownTotal $TotalSize
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
-        Say "!" "Download failed, nothing was changed."
+        if (-not [string]::IsNullOrWhiteSpace($LastDownloadError)) {
+            Say "!" "Download failed ($LastDownloadError), nothing was changed."
+        } else {
+            Say "!" "Download failed, nothing was changed."
+        }
         [Environment]::ExitCode = 1
-    return
+        return
     }
 
     $magic = [System.IO.File]::ReadAllBytes($Tmp)[0..1]
     if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
         Say "!" "Downloaded file is not a valid Windows executable, nothing was changed."
         [Environment]::ExitCode = 1
-    return
+        return
     }
 
     Say "+" "Installing..."
@@ -150,9 +239,14 @@ try {
     Say "+" "Downloading the logo..."
     $IconDest = Join-Path $Dir "promix.ico"
     $HaveIcon = $false
-    if ((Download-WithProgress -DownloadUrl $LogoUrl -DestPath $LogoTmp) -and ((Get-Item $LogoTmp).Length -gt 0)) {
-        Copy-Item -Force -Path $LogoTmp -Destination $IconDest
-        $HaveIcon = $true
+    if ((Download-WithProgress -DownloadUrl $LogoUrl -DestPath $LogoTmp) -and ((Get-Item $LogoTmp).Length -gt 6)) {
+        $icoMagic = [System.IO.File]::ReadAllBytes($LogoTmp)[0..3]
+        if ($icoMagic[0] -eq 0x00 -and $icoMagic[1] -eq 0x00 -and $icoMagic[2] -eq 0x01 -and $icoMagic[3] -eq 0x00) {
+            Copy-Item -Force -Path $LogoTmp -Destination $IconDest
+            $HaveIcon = $true
+        } else {
+            Say "!" "Downloaded logo is not a valid ICO file (continuing without it)"
+        }
     } else {
         Say "!" "Could not fetch the logo (continuing without it)"
     }
@@ -196,14 +290,22 @@ try {
     try {
         $ProgramsDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
         if (Test-Path $ProgramsDir) {
+            $LnkPath = Join-Path $ProgramsDir "Promix.lnk"
+            if (Test-Path $LnkPath) {
+                Remove-Item -Force -Path $LnkPath -ErrorAction SilentlyContinue
+            }
             $Shell = New-Object -ComObject WScript.Shell
-            $Shortcut = $Shell.CreateShortcut((Join-Path $ProgramsDir "Promix.lnk"))
+            $Shortcut = $Shell.CreateShortcut($LnkPath)
             $Shortcut.TargetPath = $ExeDest
+            $Shortcut.WorkingDirectory = $env:USERPROFILE
             $Shortcut.Description = "A lightweight, fast terminal-based text editor with TUI"
             if ($HaveIcon) {
                 $Shortcut.IconLocation = "$IconDest,0"
             }
             $Shortcut.Save()
+            try {
+                Start-Process -FilePath "ie4uinit.exe" -ArgumentList "-show" -WindowStyle Hidden -ErrorAction SilentlyContinue
+            } catch {}
         }
     } catch {
         Say "!" "Could not create Start Menu shortcut (skipped)"
