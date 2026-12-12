@@ -90,7 +90,7 @@ irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-window
 | **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release executable |
 | **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Safe atomic release updater usable from CMD & PowerShell |
 | **User `PATH` Entry** | `%LOCALAPPDATA%\Promix` | Run `promix` and `promix-update` from any directory |
-| **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.png`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu |
+| **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.ico`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu with the Promix icon |
 
 **Updating Promix anytime (Windows):**
 Close any running `promix` window first (Windows cannot replace a running `.exe`), then run:

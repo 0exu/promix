@@ -6,7 +6,7 @@ $Repo = "0exu/promix"
 $Asset = "promix.exe"
 $Dir = Join-Path $env:LOCALAPPDATA "Promix"
 $UpdateFileUrl = "https://raw.githubusercontent.com/$Repo/main/setup-promix/promix-update.ps1"
-$LogoUrl = "https://raw.githubusercontent.com/$Repo/main/Ui-components/promix.png"
+$LogoUrl = "https://raw.githubusercontent.com/$Repo/main/Ui-components/promix.ico"
 $Width = 40
 $Leaf = [char]::ConvertFromUtf32(0x1F33F)
 
@@ -148,8 +148,11 @@ try {
     Move-Item -Force -Path $ExeStaging -Destination $ExeDest
 
     Say "+" "Downloading the logo..."
+    $IconDest = Join-Path $Dir "promix.ico"
+    $HaveIcon = $false
     if ((Download-WithProgress -DownloadUrl $LogoUrl -DestPath $LogoTmp) -and ((Get-Item $LogoTmp).Length -gt 0)) {
-        Copy-Item -Force -Path $LogoTmp -Destination (Join-Path $Dir "promix.png")
+        Copy-Item -Force -Path $LogoTmp -Destination $IconDest
+        $HaveIcon = $true
     } else {
         Say "!" "Could not fetch the logo (continuing without it)"
     }
@@ -197,6 +200,9 @@ try {
             $Shortcut = $Shell.CreateShortcut((Join-Path $ProgramsDir "Promix.lnk"))
             $Shortcut.TargetPath = $ExeDest
             $Shortcut.Description = "A lightweight, fast terminal-based text editor with TUI"
+            if ($HaveIcon) {
+                $Shortcut.IconLocation = "$IconDest,0"
+            }
             $Shortcut.Save()
         }
     } catch {
