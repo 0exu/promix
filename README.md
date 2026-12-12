@@ -39,7 +39,7 @@
 
 ### Option 1: One-Command Setup (Recommended)
 
-**Linux** (installs binary, `promix.desktop`, icon & `promix-update`; requires `curl`, `wget`, `jq`, `sudo`):
+**Linux** (installs binary, `promix.desktop`, icon & `promix-update`; requires `curl`, `jq`, `sudo`; `aria2c` makes the download faster but is optional):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
