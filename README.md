@@ -37,15 +37,27 @@
 
 ## Quick Start
 
-### Option 1: Linux One-Command Setup (Recommended for Linux)
+### Option 1: One-Command Setup (Recommended)
 
-Installs the latest stable release binary, desktop launcher (`promix.desktop`), icon, and the `promix-update` updater command (`requires curl, wget, jq, sudo`):
+**Linux** (installs binary, `promix.desktop`, icon & `promix-update`; requires `curl`, `wget`, `jq`, `sudo`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
 ```
 
-Once installed, launch with `promix` and update anytime with:
+**Windows** (installs `promix.exe`, Start Menu shortcut, adds to User `PATH` & installs `promix-update` — no admin required):
+
+```cmd
+:: Command Prompt (cmd.exe)
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([Console]::In.ReadToEnd())"
+```
+
+```powershell
+# PowerShell
+irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | iex
+```
+
+Once installed on **Linux or Windows**, launch with `promix` and update anytime with:
 
 ```bash
 promix-update
@@ -170,7 +182,7 @@ promix/
 │       ├── main.rs         # CLI entry, multi-tab state, Save-As/quit guard, Nucleo picker, Find/Replace & UI
 │       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
 ├── Documentation/          # User guide and detailed documentation
-├── setup-promix/           # Linux installer, updater (promix-update) & .desktop entry
+├── setup-promix/           # Linux & Windows installers, updaters (promix-update) & .desktop entry
 ├── Ui-components/          # Project logos and branding assets
 ├── plan-files/             # Architecture plans, proposal, testing checklist & report
 ├── LICENSE                 # BSD 3-Clause License

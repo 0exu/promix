@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 | **Promix Binary** | `/usr/share/promix/promix` | Latest stable release executable |
 | **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater |
 | **CLI Commands** | `/usr/local/bin/promix`, `/usr/local/bin/promix-update` | Run `promix` or `promix-update` from any directory |
-| **App Icon & Menu Entry** | `/usr/share/promix/promix.png`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
+| **App Icon & Menu Entry** | `/usr/share/promix/promix.svg`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
 
 **Updating Promix anytime (Linux):**
 ```bash
@@ -70,7 +70,43 @@ sudo rm -rf /usr/share/promix /usr/local/bin/promix /usr/local/bin/promix-update
 
 ---
 
-### Option B: Prebuilt Binaries (Linux & Windows)
+### Option B: One-Command Windows Setup (Recommended on Windows)
+
+Promix provides a native Windows PowerShell installer in [`setup-promix/setup-windows.ps1`](../setup-promix/setup-windows.ps1) and updater in [`setup-promix/promix-update.ps1`](../setup-promix/promix-update.ps1) that require **no Administrator/UAC prompt** and use built-in Windows tools (`curl.exe` + PowerShell).
+
+**In Command Prompt (`cmd.exe`):**
+```cmd
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([Console]::In.ReadToEnd())"
+```
+
+**In PowerShell:**
+```powershell
+irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | iex
+```
+
+**What this installs:**
+| Item | Path | Purpose |
+| :--- | :--- | :--- |
+| **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release executable |
+| **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Safe atomic release updater usable from CMD & PowerShell |
+| **User `PATH` Entry** | `%LOCALAPPDATA%\Promix` | Run `promix` and `promix-update` from any directory |
+| **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.png`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu |
+
+**Updating Promix anytime (Windows):**
+Close any running `promix` window first (Windows cannot replace a running `.exe`), then run:
+```cmd
+promix-update
+```
+
+**Uninstalling (if needed):**
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Promix"
+Remove-Item -Force "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Promix.lnk" -ErrorAction SilentlyContinue
+```
+
+---
+
+### Option C: Prebuilt Binaries (Linux & Windows)
 
 Ready-to-run executables are included directly in the repository under [`Binary-library/ropey-build/`](../Binary-library/ropey-build):
 - **Linux:** `./Binary-library/ropey-build/promix`
@@ -78,7 +114,7 @@ Ready-to-run executables are included directly in the repository under [`Binary-
 
 ---
 
-### Option C: Build from Source
+### Option D: Build from Source
 
 Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
