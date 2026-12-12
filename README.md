@@ -45,7 +45,7 @@
 curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
 ```
 
-**Windows** (installs `promix.exe`, Start Menu shortcut, adds to User `PATH` & installs `promix-update` — no admin required):
+**Windows** (installs `promix.exe`, Start Menu shortcut, adds to User `PATH` & installs `promix-update` — no admin required; `aria2c` makes the download faster but is optional):
 
 ```cmd
 :: Command Prompt (cmd.exe)
