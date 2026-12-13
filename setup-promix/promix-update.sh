@@ -6,6 +6,7 @@ REPO="0exu/promix"
 ASSET="promix"
 DIR="/usr/share/promix"
 FILE="promix"
+VERSION_FILE="$DIR/version"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/promix-update"
 WIDTH=40
 
@@ -22,24 +23,60 @@ draw_bar() {  # draw_bar <percent> <label>
 
 mkdir -p "$CACHE"
 TMP="$CACHE/promix.download"
+VERSION_TMP="$CACHE/promix.version"
 LOG="$CACHE/aria2.log"
 ERRLOG="$CACHE/aria2.err"
-rm -f "$TMP" "$TMP.aria2" "$LOG" "$ERRLOG"
+rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOG" "$ERRLOG"
 touch "$LOG" "$ERRLOG"
-trap 'rm -f "$TMP" "$TMP.aria2" "$LOG" "$ERRLOG"' EXIT
+trap 'rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOG" "$ERRLOG"' EXIT
 
 for cmd in curl jq sudo sha256sum; do
   command -v "$cmd" >/dev/null || { say '!' "$cmd is required"; exit 1; }
 done
 
+# Existing installs predate the version file. Match the installed binary
+# against release asset digests to recover their version on the first run.
+detect_installed_version() {
+  local hash meta n page tag
+  [ -f "$DIR/$FILE" ] || return 0
+  hash=$(sha256sum "$DIR/$FILE" | awk '{print $1}') || return 0
+  for page in 1 2 3; do
+    meta=$(curl -fsSL --retry 1 --retry-delay 1 --max-time 20 \
+           "https://api.github.com/repos/$REPO/releases?per_page=100&page=$page" 2>/dev/null) || break
+    n=$(jq 'length' <<<"$meta" 2>/dev/null || echo 0)
+    if [ "$n" -eq 0 ]; then
+      break
+    fi
+    tag=$(jq -r --arg h "$hash" --arg a "$ASSET" '
+      [ .[] | .tag_name as $t | .assets[]? |
+        select(.name == $a) |
+        select((.digest // "") == ("sha256:" + $h)) | $t
+      ][0] // empty
+    ' <<<"$meta" 2>/dev/null || true)
+    if [ -n "$tag" ]; then
+      printf '%s\n' "$tag"
+      return 0
+    fi
+  done
+}
+
+save_version() {
+  [ -n "$TAG" ] || return 0
+  printf '%s\n' "$TAG" > "$VERSION_TMP"
+  sudo install -m 644 "$VERSION_TMP" "$VERSION_FILE.new"
+  sudo mv -f "$VERSION_FILE.new" "$VERSION_FILE"
+}
+
 # ---------- resolve download URL + expected sha256 ----------
 say + "Finding the latest stable release..."
 URL=""
 TOTAL=0
+TAG=""
 SHA=""
 META=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
        "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
 if [ -n "$META" ]; then
+  TAG=$(jq -r '.tag_name // empty' <<<"$META" 2>/dev/null || true)
   URL=$(jq -r --arg a "$ASSET" \
         '[.assets[]? | select(.name==$a)][0].browser_download_url // empty' <<<"$META" 2>/dev/null || true)
   TOTAL=$(jq -r --arg a "$ASSET" \
@@ -61,7 +98,34 @@ if [ -z "$URL" ]; then
 fi
 TOTAL="${TOTAL:-0}"
 
-say + "Starting download..."
+if [ -z "$TAG" ]; then
+  TAG=$(curl -sI --max-time 20 "$URL" |
+        sed -n 's#^[Ll]ocation: .*/download/\([^/]*\)/.*#\1#p' | tr -d '\r' | head -n1)
+fi
+
+# ---------- report old and new versions ----------
+OLD_VERSION=""
+if [ -f "$DIR/$FILE" ]; then
+  if [ -r "$VERSION_FILE" ]; then
+    OLD_VERSION=$(head -n1 "$VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+  fi
+  if [ -z "$OLD_VERSION" ]; then
+    say + "Detecting installed version..."
+    OLD_VERSION=$(detect_installed_version || true)
+  fi
+else
+  OLD_VERSION="not installed"
+fi
+
+TARGET_VERSION="${TAG:-latest}"
+say + "Current version: ${OLD_VERSION:-unknown}"
+say + "Target version:  $TARGET_VERSION"
+if [ -n "$TAG" ] && [ "$OLD_VERSION" = "$TAG" ]; then
+  say "=" "Already up to date: $TAG. Nothing to install."
+  exit 0
+fi
+
+say + "Downloading Promix $TARGET_VERSION..."
 
 # ---------- download (aria2c preferred) ----------
 if command -v aria2c >/dev/null 2>&1; then
@@ -141,4 +205,12 @@ sudo mkdir -p "$DIR"
 sudo install -m 755 "$TMP" "$DIR/$FILE.new"
 sudo mv -f "$DIR/$FILE.new" "$DIR/$FILE"
 
-say "=" "I am done..."
+if ! save_version; then
+  say '!' "Could not record version metadata (continuing)."
+fi
+
+if [ "$OLD_VERSION" = "not installed" ]; then
+  say "=" "Done — Promix $TARGET_VERSION installed."
+else
+  say "=" "Done — Promix updated: $OLD_VERSION -> $TARGET_VERSION"
+fi

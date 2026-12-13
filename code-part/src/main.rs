@@ -133,9 +133,13 @@ struct Picker {
 
 impl Picker {
     fn new(root: &Path) -> Self {
+        //'promix .folder' is an explicit opt-in to hidden entries.
+        let show_hidden = root
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
         let nucleo = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1);
         let injector = nucleo.injector();
-        let mut files = scan_files(root);
+        let mut files = scan_files(root, show_hidden);
         files.sort();
         let total = files.len();
         for path in files {
@@ -281,30 +285,37 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent) -> PickerAction {
     }
 }
 
-fn scan_files(root: &Path) -> Vec<PathBuf> {
-    fn rec(dir: &Path, out: &mut Vec<PathBuf>) {
+// scan the child folder for files...
+// hidden files and folder are now fixed
+fn scan_files(root: &Path, show_hidden: bool) -> Vec<PathBuf> {
+    fn rec(dir: &Path, out: &mut Vec<PathBuf>, show_hidden: bool) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !show_hidden && name.starts_with('.') {
+                continue;
+            }
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
             if file_type.is_dir() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
+                //let name = entry.file_name();
+                //let name = name.to_string_lossy();
                 if FINDER_SKIP_DIRS.iter().any(|skip| *skip == name.as_ref()) {
                     continue;
                 }
-                rec(&path, out);
+                rec(&path, out, show_hidden);
             } else if file_type.is_file() {
                 out.push(path);
             }
         }
     }
     let mut files = Vec::new();
-    rec(root, &mut files);
+    rec(root, &mut files, show_hidden);
     files
 }
 
@@ -491,10 +502,23 @@ fn create_file_in_tabs(
 
 // main starting is here
 fn main() -> color_eyre::Result<()> {
+    //version argument handler
+    let arg = std::env::args().nth(1);
+    if matches!(arg.as_deref(), Some("-v") | Some("--version")) {
+        println!(
+            "[🌿][➤ {} {}]",
+            env!("CARGO_PKG_NAME"),
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
     color_eyre::install()?;
 
+    //.folder and .file handler
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (root, file, open_picker) = match std::env::args().nth(1) {
+    let (root, file, open_picker) = match arg {
+        //let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        //let (root, file, open_picker) = match std::env::args().nth(1) {
         // Promix . picker
         None => (cwd, None, true),
         Some(arg) if arg == "." => (cwd, None, true),

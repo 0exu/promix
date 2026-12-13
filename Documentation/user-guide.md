@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.4-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.1.5-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -53,6 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 | Item | Path | Purpose |
 | :--- | :--- | :--- |
 | **Promix Binary** | `/usr/share/promix/promix` | Latest stable release executable (SHA-256 verified) |
+| **Version Metadata** | `/usr/share/promix/version` | Records installed release tag for `promix-update` |
 | **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater (`bash -n` validated) |
 | **CLI Commands** | `/usr/local/bin/promix`, `/usr/local/bin/promix-update` | Run `promix` or `promix-update` from any directory |
 | **App Icon & Menu Entry** | `/usr/share/promix/promix.svg`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
@@ -61,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 ```bash
 promix-update
 ```
-`promix-update` downloads the latest stable release (`aria2c` 16-connection when installed, otherwise `curl` with automatic fallback if the GitHub API is rate-limited), verifies its SHA-256 checksum, and atomically swaps `/usr/share/promix/promix`—if anything fails, your existing binary stays untouched.
+`promix-update` checks `/usr/share/promix/version` (or recovers older versions by matching your installed binary's SHA-256 digest against release assets), prints `Current version` and `Target version` (resolving redirect tags if the GitHub API is rate-limited), and exits early if you are already up to date. When a newer build is available, it downloads via `aria2c` (16 connections) or `curl`, verifies its SHA-256 checksum, and atomically swaps `/usr/share/promix/promix`—if anything fails, your existing binary stays untouched.
 
 **Uninstalling (if needed):**
 ```bash
@@ -88,6 +89,7 @@ irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-window
 | Item | Path | Purpose |
 | :--- | :--- | :--- |
 | **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release (SHA-256 & PE `MZ` verified) |
+| **Version Metadata** | `%LOCALAPPDATA%\Promix\version` | Records installed release tag for `promix-update` |
 | **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Syntax-checked atomic updater usable from CMD & PowerShell |
 | **User `PATH` Entry** | `%LOCALAPPDATA%\Promix` | Run `promix` and `promix-update` from any directory |
 | **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.ico`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu with the Promix icon |
@@ -97,6 +99,7 @@ Close any running `promix` window first (Windows cannot replace a running `.exe`
 ```cmd
 promix-update
 ```
+`promix-update` prints `Current version` and `Target version` (auto-detecting pre-existing installs via SHA-256 asset-digest lookup), skips downloading when already on the latest tag, and updates both `promix.exe` and `version` atomically on upgrade.
 
 **Uninstalling (if needed):**
 ```powershell
@@ -139,9 +142,10 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.5-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
-| `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it. | Jumping straight into another project folder |
+| `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
 | `promix <file_path>` | Opens `<file_path>` directly (setting its parent folder as the workspace root). If the file does not exist yet, opens a fresh buffer targeting that path. | Editing or creating a specific file immediately |
 
 ---
@@ -280,6 +284,7 @@ Promix keeps every open file in its own independent tab:
 ### Fuzzy File Finder (`Ctrl + O`)
 Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file picker scoped to your workspace root:
 - Automatically skips build and VCS directories: `.git`, `.hg`, `.svn`, `target`, `node_modules`, `.venv`, `dist`, `build`, and `__pycache__`.
+- **Smart Dotfile Filtering:** Hidden files and folders starting with `.` are skipped by default to keep results clean; launching Promix directly on a hidden folder (e.g., `promix .config` or `promix ~/.local/share/app`) automatically enables hidden-entry scanning.
 - Uses smart case matching (`CaseMatching::Smart`) and Unicode normalization (`Normalization::Smart`).
 - Displays live `<matched>/<total>` counts in the `][FIND FILE][` title bar.
 - Selecting a file opens it in a **new tab** (or switches to it if already open), leaving unsaved work in other tabs untouched.
@@ -423,7 +428,7 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.4-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.1.5-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **Headless / Server Mode:** Dedicated server/headless execution workflow.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.

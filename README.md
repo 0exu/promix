@@ -4,7 +4,7 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.1.4--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.1.5--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
@@ -26,7 +26,7 @@
 - **Multi-Tab Workspace & Unsaved-File Handler** — Manage multiple open files in a top tab strip (appearing automatically once a second tab opens) with `Ctrl+P` / `Ctrl+Y` navigation and `Ctrl+W` close protection. Unnamed buffers prompt `[SAVE AS]` on `Ctrl+S`, and `Ctrl+Q` lists every unsaved tab (`y` saves all named tabs and prompts `[SAVE AS]` for unnamed ones; `n` discards all; `Esc` cancels).
 - **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
 - **Incremental Syntax Highlighting (`two-face`)** — Language-aware highlighting via `syntect` and the embedded `ColdarkDark` theme with a 64-line checkpoint cache, lazy viewport parsing, and automatic invalidation on edits, undo, and redo.
-- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace into tabs with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required.
+- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace into tabs with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required. Skips hidden dotfiles and dotfolders by default unless opened directly on a hidden folder (`promix .config`).
 - **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
 - **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
@@ -57,11 +57,13 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | iex
 ```
 
-Once installed on **Linux or Windows**, launch with `promix` and update anytime with:
+Once installed on **Linux or Windows**, launch with `promix` (check your version with `promix -v`) and update anytime with:
 
 ```bash
 promix-update
 ```
+
+> `promix-update` tracks your installed release version, shows `Current version` vs. `Target version` (auto-detecting older installs by SHA-256 digest), and skips the download when you are already on the latest release.
 
 ### Option 2: Prebuilt Release Binaries
 
@@ -93,10 +95,13 @@ The compiled release binary will be available at `code-part/target/release/promi
 ## Usage
 
 ```bash
+# Check installed version
+promix -v    # or promix --version
+
 # Open the current working directory (press Ctrl+O to browse files)
 promix .
 
-# Open an existing file or project directory
+# Open an existing file or project directory (pass a .folder to include hidden files)
 promix <path>
 
 # Create or open a file directly in the working directory
@@ -206,6 +211,7 @@ promix/
 - [x] Incremental syntax highlighting (`two-face` + `syntect-fancy` with `ColdarkDark` theme & 64-line checkpoint cache)
 - [x] Multi-tab workspace (`Ctrl+P` / `Ctrl+Y` / `Ctrl+W`), inline `[SAVE AS]` for unnamed buffers, multi-tab `Ctrl+Q` unsaved-changes handler & status-bar path shortener
 - [x] **v0.1.4-beta:** Wider `Ctrl+O` fuzzy finder (`100×30`), compact idle status-bar path bounds (`8–20` chars), SHA-256 checksum & optional `aria2c` installer/updater acceleration with API rate-limit fallback, and Windows `promix.ico` shortcut integration
+- [x] **v0.1.5-beta:** Added `-v` / `--version` CLI output, cleaner default dotfile/dotfolder filtering in the `Ctrl+O` fuzzy finder (with automatic opt-in for `promix .hidden-dir`), and version-tracking installers/updaters (SHA-256 digest fallback for older installs, current→target reporting & up-to-date skip in `promix-update`)
 
 ### Planned
 - [ ] Regex pattern search

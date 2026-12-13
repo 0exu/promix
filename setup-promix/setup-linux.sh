@@ -105,8 +105,10 @@ META=$(curl -fsSL --connect-timeout 10 --max-time 20 \
        "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null || true)
 URL=""
 TOTAL=0
+TAG=""
 SHA=""
 if [ -n "$META" ]; then
+  TAG=$(jq -r '.tag_name // empty' <<<"$META" 2>/dev/null || true)
   URL=$(jq -r --arg a "$ASSET" \
         '[.assets[]? | select(.name==$a)][0].browser_download_url // empty' <<<"$META" 2>/dev/null || true)
   TOTAL=$(jq -r --arg a "$ASSET" \
@@ -124,8 +126,31 @@ if [ -z "$URL" ]; then
 fi
 TOTAL="${TOTAL:-0}"
 
+if [ -z "$TAG" ]; then
+  TAG=$(curl -sI --max-time 20 "$URL" |
+        sed -n 's#^[Ll]ocation: .*/download/\([^/]*\)/.*#\1#p' | tr -d '\r' | head -n1)
+fi
+
 say + "Setting up the place..."
 sudo mkdir -p "$DIR"
+
+# ---------- report old and new versions ----------
+OLD_VERSION=""
+if [ -r "$DIR/version" ]; then
+  OLD_VERSION=$(head -n1 "$DIR/version" 2>/dev/null | tr -d '[:space:]' || true)
+fi
+if [ -f "$DIR/$ASSET" ]; then
+  [ -n "$OLD_VERSION" ] || OLD_VERSION="unknown"
+else
+  OLD_VERSION="not installed"
+fi
+
+TARGET_VERSION="${TAG:-latest}"
+say + "Current version: $OLD_VERSION"
+say + "Target version:  $TARGET_VERSION"
+if [ -n "$TAG" ] && [ "$OLD_VERSION" = "$TAG" ]; then
+  say + "Already on $TAG; reinstalling the same release."
+fi
 
 say + "Starting the download..."
 if ! download "$URL" "$TMP" "$TOTAL" || [ ! -s "$TMP" ]; then
@@ -147,6 +172,16 @@ fi
 say + "Installing..."
 sudo install -m 755 "$TMP" "$DIR/$ASSET.new"
 sudo mv -f "$DIR/$ASSET.new" "$DIR/$ASSET"
+
+if [ -n "$TAG" ]; then
+  printf '%s\n' "$TAG" > "$WORK/promix.version"
+  if sudo install -m 644 "$WORK/promix.version" "$DIR/version.new" &&
+     sudo mv -f "$DIR/version.new" "$DIR/version"; then
+    :
+  else
+    say '!' "Could not record version metadata (continuing)."
+  fi
+fi
 
 say + "Downloading the logo..."
 if download "$LOGO_URL" "$LOGO_TMP" && [ -s "$LOGO_TMP" ]; then
@@ -197,4 +232,10 @@ else
   say '!' "Could not fetch promix.desktop (app menu entry skipped)"
 fi
 
-say "=" "I am done... run 'promix' to start, 'promix-update' to update."
+if [ "$OLD_VERSION" = "not installed" ]; then
+  say "=" "I am done... Promix $TARGET_VERSION installed. Run 'promix' to start, 'promix-update' to update."
+elif [ "$OLD_VERSION" = "$TARGET_VERSION" ]; then
+  say "=" "I am done... Promix $TARGET_VERSION reinstalled. Run 'promix' to start, 'promix-update' to update."
+else
+  say "=" "I am done... Promix updated: $OLD_VERSION -> $TARGET_VERSION. Run 'promix' to start, 'promix-update' to update."
+fi
