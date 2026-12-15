@@ -6,6 +6,8 @@ $Repo = "0exu/promix"
 $Asset = "promix.exe"
 $Url = ""
 $ExpectedSha = ""
+$TargetVersion = ""
+$InstalledVersion = ""
 [long]$TotalSize = 0
 $Dir = Join-Path $env:LOCALAPPDATA "Promix"
 $File = "promix.exe"
@@ -46,6 +48,56 @@ function Get-Aria2Exe {
         $a = Get-Command "aria2c" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     return $a
+}
+
+function Get-ReleaseTagFromRedirect {
+    param([string]$TargetUrl)
+    $curlCmd = Get-CurlExe
+    if ($null -eq $curlCmd) { return "" }
+    try {
+        $headArgs = @("-sI", "--connect-timeout", "10", "--max-time", "20")
+        if ($env:OS -eq "Windows_NT") {
+            $headArgs += "--ssl-revoke-best-effort"
+        }
+        $headArgs += $TargetUrl
+        $headers = & $curlCmd.Source @headArgs 2>$null
+        foreach ($line in $headers) {
+            if ($line -match '/releases/download/([^/]+)/') {
+                return $Matches[1]
+            }
+        }
+    } catch {}
+    return ""
+}
+
+function Get-InstalledVersion {
+    param([string]$InstallDir, [string]$ExeName, [string]$RepoName)
+
+    $versionFile = Join-Path $InstallDir "version"
+    if (Test-Path $versionFile) {
+        try {
+            $v = Get-Content -Path $versionFile -TotalCount 1 -ErrorAction Stop
+            if (-not [string]::IsNullOrWhiteSpace($v)) { return $v.Trim() }
+        } catch {}
+    }
+
+    # Existing installs predate the version file. Match the installed binary
+    # against release asset digests to recover their version on the first run.
+    $exePath = Join-Path $InstallDir $ExeName
+    if (-not (Test-Path $exePath)) { return "" }
+    try {
+        $hash = (Get-FileHash -Algorithm SHA256 -Path $exePath).Hash.ToLowerInvariant()
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoName/releases?per_page=100" -Headers @{ "User-Agent" = "promix-update" } -TimeoutSec 25
+        foreach ($r in @($releases)) {
+            foreach ($a in @($r.assets)) {
+                if ($null -eq $a) { continue }
+                if ($a.name -eq $ExeName -and ([string]$a.digest).ToLowerInvariant() -eq "sha256:$hash") {
+                    return [string]$r.tag_name
+                }
+            }
+        }
+    } catch {}
+    return ""
 }
 
 function Invoke-Aria2Download {
@@ -291,15 +343,42 @@ if ($null -ne $Release -and $null -ne $Release.assets) {
         }
     }
 }
+if ($null -ne $Release -and -not [string]::IsNullOrWhiteSpace($Release.tag_name)) {
+    $TargetVersion = [string]$Release.tag_name
+}
 if ([string]::IsNullOrWhiteSpace($Url)) {
     # API rate-limited/down: use the stable latest/download URL instead
     $Url = "https://github.com/$Repo/releases/latest/download/$Asset"
     $ExpectedSha = ""
 }
+if ([string]::IsNullOrWhiteSpace($TargetVersion)) {
+    $TargetVersion = Get-ReleaseTagFromRedirect -TargetUrl $Url
+}
+
+if (-not (Test-Path (Join-Path $Dir "version")) -and (Test-Path (Join-Path $Dir $File))) {
+    Say "+" "Detecting installed version..."
+}
+$InstalledVersion = Get-InstalledVersion -InstallDir $Dir -ExeName $File -RepoName $Repo
+if ([string]::IsNullOrWhiteSpace($InstalledVersion)) {
+    if (Test-Path (Join-Path $Dir $File)) {
+        $InstalledVersion = "unknown"
+    } else {
+        $InstalledVersion = "not installed"
+    }
+}
+$TargetDisplay = "latest"
+if (-not [string]::IsNullOrWhiteSpace($TargetVersion)) { $TargetDisplay = $TargetVersion }
+Say "+" "Current version: $InstalledVersion"
+Say "+" "Target version:  $TargetDisplay"
+if (-not [string]::IsNullOrWhiteSpace($TargetVersion) -and $InstalledVersion -eq $TargetVersion) {
+    Say "=" "Already up to date: $TargetVersion. Nothing to install."
+    [Environment]::ExitCode = 0
+    return
+}
 
 $Tmp = [System.IO.Path]::GetTempFileName()
 try {
-    Say "+" "Starting download..."
+    Say "+" "Downloading Promix $TargetDisplay..."
     $ok = Download-WithProgress -DownloadUrl $Url -DestPath $Tmp -KnownTotal $TotalSize -PreferAria2
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
         if (-not [string]::IsNullOrWhiteSpace($LastDownloadError)) {
@@ -336,7 +415,19 @@ try {
     Copy-Item -Force -Path $Tmp -Destination $staging
     Move-Item -Force -Path $staging -Destination $dest
 
-    Say "=" "I am done..."
+    if (-not [string]::IsNullOrWhiteSpace($TargetVersion)) {
+        try {
+            [System.IO.File]::WriteAllText((Join-Path $Dir "version"), "$TargetVersion`n", [System.Text.Encoding]::ASCII)
+        } catch {
+            Say "!" "Could not record version metadata (continuing)."
+        }
+    }
+
+    $DoneVersion = "Promix $TargetDisplay installed"
+    if ($InstalledVersion -ne "not installed" -and $InstalledVersion -ne $TargetDisplay) {
+        $DoneVersion = "Promix updated: $InstalledVersion -> $TargetDisplay"
+    }
+    Say "=" "I am done... $DoneVersion."
 } finally {
     if (Test-Path $Tmp) { Remove-Item -Force -Path $Tmp -ErrorAction SilentlyContinue }
 }

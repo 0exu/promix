@@ -11,6 +11,8 @@ $Width = 40
 $Leaf = [char]::ConvertFromUtf32(0x1F33F)
 $LastDownloadError = ""
 $ExpectedSha = ""
+$TargetVersion = ""
+$InstalledVersion = ""
 
 try {
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -45,6 +47,26 @@ function Get-Aria2Exe {
         $a = Get-Command "aria2c" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     return $a
+}
+
+function Get-ReleaseTagFromRedirect {
+    param([string]$TargetUrl)
+    $curlCmd = Get-CurlExe
+    if ($null -eq $curlCmd) { return "" }
+    try {
+        $headArgs = @("-sI", "--connect-timeout", "10", "--max-time", "20")
+        if ($env:OS -eq "Windows_NT") {
+            $headArgs += "--ssl-revoke-best-effort"
+        }
+        $headArgs += $TargetUrl
+        $headers = & $curlCmd.Source @headArgs 2>$null
+        foreach ($line in $headers) {
+            if ($line -match '/releases/download/([^/]+)/') {
+                return $Matches[1]
+            }
+        }
+    } catch {}
+    return ""
 }
 
 function Invoke-Aria2Download {
@@ -275,11 +297,39 @@ try {
         $DownloadUrl = "https://github.com/$Repo/releases/latest/download/$Asset"
         $ExpectedSha = ""
     }
+    if ($null -ne $Release -and -not [string]::IsNullOrWhiteSpace($Release.tag_name)) {
+        $TargetVersion = [string]$Release.tag_name
+    }
+    if ([string]::IsNullOrWhiteSpace($TargetVersion)) {
+        $TargetVersion = Get-ReleaseTagFromRedirect -TargetUrl $DownloadUrl
+    }
 
     Say "+" "Setting up the place..."
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
-    Say "+" "Starting the download..."
+    $VersionFile = Join-Path $Dir "version"
+    if (Test-Path $VersionFile) {
+        try {
+            $v = Get-Content -Path $VersionFile -TotalCount 1 -ErrorAction Stop
+            if (-not [string]::IsNullOrWhiteSpace($v)) { $InstalledVersion = $v.Trim() }
+        } catch {}
+    }
+    if ([string]::IsNullOrWhiteSpace($InstalledVersion)) {
+        if (Test-Path (Join-Path $Dir $Asset)) {
+            $InstalledVersion = "unknown"
+        } else {
+            $InstalledVersion = "not installed"
+        }
+    }
+    $TargetDisplay = "latest"
+    if (-not [string]::IsNullOrWhiteSpace($TargetVersion)) { $TargetDisplay = $TargetVersion }
+    Say "+" "Current version: $InstalledVersion"
+    Say "+" "Target version:  $TargetDisplay"
+    if (-not [string]::IsNullOrWhiteSpace($TargetVersion) -and $InstalledVersion -eq $TargetVersion) {
+        Say "+" "Already on $TargetVersion; reinstalling the same release."
+    }
+
+    Say "+" "Downloading Promix $TargetDisplay..."
     $ok = Download-WithProgress -DownloadUrl $DownloadUrl -DestPath $Tmp -KnownTotal $TotalSize -PreferAria2
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
         if (-not [string]::IsNullOrWhiteSpace($LastDownloadError)) {
@@ -315,6 +365,14 @@ try {
     $ExeStaging = Join-Path $Dir "$Asset.new"
     Copy-Item -Force -Path $Tmp -Destination $ExeStaging
     Move-Item -Force -Path $ExeStaging -Destination $ExeDest
+
+    if (-not [string]::IsNullOrWhiteSpace($TargetVersion)) {
+        try {
+            [System.IO.File]::WriteAllText((Join-Path $Dir "version"), "$TargetVersion`n", [System.Text.Encoding]::ASCII)
+        } catch {
+            Say "!" "Could not record version metadata (continuing)."
+        }
+    }
 
     Say "+" "Downloading the logo..."
     $IconDest = Join-Path $Dir "promix.ico"
@@ -409,10 +467,16 @@ try {
         Say "!" "Could not create Start Menu shortcut (skipped)"
     }
 
+    $DoneVersion = "Promix $TargetDisplay installed"
+    if ($InstalledVersion -eq $TargetDisplay -and $InstalledVersion -ne "not installed") {
+        $DoneVersion = "Promix $TargetDisplay reinstalled"
+    } elseif ($InstalledVersion -ne "not installed") {
+        $DoneVersion = "Promix updated: $InstalledVersion -> $TargetDisplay"
+    }
     if ($HaveUpdater) {
-        Say "=" "I am done... open a new terminal and run 'promix' to start, 'promix-update' to update."
+        Say "=" "I am done... $DoneVersion. Open a new terminal and run 'promix' to start, 'promix-update' to update."
     } else {
-        Say "=" "I am done... open a new terminal and run 'promix' to start."
+        Say "=" "I am done... $DoneVersion. Open a new terminal and run 'promix' to start."
     }
 } finally {
     foreach ($f in @($Tmp, $LogoTmp, $UpdateTmp)) {
