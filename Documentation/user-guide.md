@@ -27,7 +27,7 @@
 
 ## 1. Introduction & Why Promix
 
-**Promix** is a fast, memory-safe, cross-platform terminal text editor built in **100% Pure Rust**. Whether you are writing your first program, editing configuration files over SSH, or working across large source codebases, Promix gives you modern editor features directly inside your terminal with zero setup.
+**Promix** is a fast, memory-safe, cross-platform terminal based text editor built in **100% Pure Rust**. Whether you are writing your first program, editing configuration files over SSH, or working across large source codebases, Promix gives you modern editor features directly inside your terminal with zero setup.
 
 ### Core Objectives
 - **Zero-Config Ergonomics:** Works right out of the box with familiar `Ctrl`-based shortcuts (`Ctrl+S` save, `Ctrl+Q` quit, `Ctrl+F` find, `Ctrl+O` open, `Ctrl+H` help)—no complex plugin configuration or modal learning curve required.
