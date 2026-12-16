@@ -109,23 +109,11 @@ Remove-Item -Force "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Promix.ln
 
 ---
 
-### Option C: Prebuilt Binaries & GPG Verification (Linux & Windows)
+### Option C: Prebuilt Binaries (Linux & Windows)
 
-Ready-to-run executables and detached GPG signatures (`.asc`) are included directly in the repository under [`Binary-library/`](../Binary-library):
-- **Linux:** `./Binary-library/promix` (signature: `./Binary-library/promix.asc`)
-- **Windows:** `.\Binary-library\promix.exe` (signature: `.\Binary-library\promix.exe.asc`)
-
-To verify authenticity locally with GPG (after importing the maintainer's public GPG key):
-
-```bash
-# Linux binary verification
-gpg --verify Binary-library/promix.asc Binary-library/promix
-
-# Windows binary verification
-gpg --verify Binary-library/promix.exe.asc Binary-library/promix.exe
-```
-
-> **Note:** Automated scripts in `setup-promix/` (`setup-linux.sh`, `setup-windows.ps1`, and `promix-update`) continue verifying downloads with SHA-256 out of the box so no external `gpg` installation is required during setup.
+Ready-to-run executables are included directly in the repository under [`Binary-library/`](../Binary-library):
+- **Linux:** `./Binary-library/promix`
+- **Windows:** `.\Binary-library\promix.exe`
 
 ---
 
