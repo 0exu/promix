@@ -65,22 +65,12 @@ promix-update
 
 > `promix-update` tracks your installed release version, shows `Current version` vs. `Target version` (auto-detecting older installs by SHA-256 digest), and skips the download when you are already on the latest release.
 
-### Option 2: Prebuilt Release Binaries (GPG-Signed)
+### Option 2: Prebuilt Release Binaries
 
-Standalone executables for Linux and Windows—along with detached GPG signatures (`.asc`)—are included directly in [`Binary-library/`](./Binary-library):
+Standalone executables for Linux and Windows are included directly in [`Binary-library/`](./Binary-library):
 
-- **Linux:** `./Binary-library/promix` (signature: `./Binary-library/promix.asc`)
-- **Windows:** `.\Binary-library\promix.exe` (signature: `.\Binary-library\promix.exe.asc`)
-
-Verify release binaries with GPG (after importing the maintainer's public GPG key):
-
-```bash
-# Linux
-gpg --verify Binary-library/promix.asc Binary-library/promix
-
-# Windows
-gpg --verify Binary-library/promix.exe.asc Binary-library/promix.exe
-```
+- **Linux:** `./Binary-library/promix`
+- **Windows:** `.\Binary-library\promix.exe`
 
 ### Option 3: Build from Source
 
@@ -188,7 +178,7 @@ promix <file_name>
 
 ```text
 promix/
-├── Binary-library/           # Prebuilt Linux & Windows binaries + detached GPG signatures (.asc)
+├── Binary-library/           # Prebuilt Linux & Windows release binaries
 ├── code-part/
 │   ├── Cargo.toml          # Package manifest & dependencies
 │   ├── Cargo.lock          # Locked dependency graph for offline builds
@@ -220,7 +210,7 @@ promix/
 - [x] Incremental syntax highlighting (`two-face` + `syntect-fancy` with `ColdarkDark` theme & 64-line checkpoint cache)
 - [x] Multi-tab workspace (`Ctrl+P` / `Ctrl+Y` / `Ctrl+W`), inline `[SAVE AS]` for unnamed buffers, multi-tab `Ctrl+Q` unsaved-changes handler & status-bar path shortener
 - [x] **v0.1.4-beta:** Wider `Ctrl+O` fuzzy finder (`100×30`), compact idle status-bar path bounds (`8–20` chars), SHA-256 checksum & optional `aria2c` installer/updater acceleration with API rate-limit fallback, and Windows `promix.ico` shortcut integration
-- [x] **v0.1.5-beta:** Added `-v` / `--version` CLI output, cleaner default dotfile/dotfolder filtering in the `Ctrl+O` fuzzy finder (with automatic opt-in for `promix .hidden-dir`), detached GPG release signatures (`promix.asc` / `promix.exe.asc`), and version-tracking installers/updaters (SHA-256 digest fallback for older installs, current→target reporting & up-to-date skip in `promix-update`)
+- [x] **v0.1.5-beta:** Added `-v` / `--version` CLI output, cleaner default dotfile/dotfolder filtering in the `Ctrl+O` fuzzy finder (with automatic opt-in for `promix .hidden-dir`), and version-tracking installers/updaters (SHA-256 digest fallback for older installs, current→target reporting & up-to-date skip in `promix-update`)
 
 ### Planned
 - [ ] Regex pattern search
