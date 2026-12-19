@@ -77,9 +77,17 @@ Standalone executables for Linux and Windows are included directly in [`Binary-l
 Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
 ```bash
-# Clone the repository
+# Clone the GitHub repository
 git clone https://github.com/0exu/promix.git
 cd promix/code-part
+
+# Clone the GitLub repository
+git clone https://gitlub.com/0warn/Promix.git
+cd Promix/code-part
+
+# Clone the CodeBerg repository
+git clone https://codeberg.org/0warnx/Promix.git
+cd Promix/code-part
 
 # First build (downloads crates; subsequent builds can pass --offline)
 cargo build
