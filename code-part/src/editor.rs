@@ -208,6 +208,7 @@ pub struct Editor {
     last_edit: Option<(EditKind, Instant)>,
     auto_pairs: bool,
     auto_indent: bool,
+    select_mode: bool,
 }
 
 impl Editor {
@@ -230,6 +231,7 @@ impl Editor {
             last_edit: None,
             auto_pairs: true,
             auto_indent: true,
+            select_mode: false,
         }
     }
 
@@ -296,6 +298,18 @@ impl Editor {
 
     pub fn cancel_selection(&mut self) {
         self.anchor = None;
+        self.select_mode = false;
+    }
+
+    pub fn toggle_select_mode(&mut self) {
+        self.select_mode = !self.select_mode;
+        if self.select_mode {
+            self.start_selection();
+        }
+        self.preferred_col = None;
+    }
+    pub fn select_mode(&self) -> bool {
+        self.select_mode
     }
 
     pub fn select_all(&mut self) {
@@ -304,6 +318,7 @@ impl Editor {
         self.preferred_col = None;
         self.last_edit = None;
         self.follow_cursor = true;
+        self.select_mode = false;
     }
 
     pub fn goto_line(&mut self, line: usize) {
@@ -388,6 +403,7 @@ impl Editor {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let extend = shift || self.select_mode;
 
         match key.code {
             // AltGr often arrives as Ctrl+Alt on Windows, so allow `alt` here.
@@ -399,51 +415,51 @@ impl Editor {
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete_forward(),
             KeyCode::Left if ctrl => {
-                self.move_word_backward(shift);
+                self.move_word_backward(extend);
                 false
             }
             KeyCode::Right if ctrl => {
-                self.move_word_forward(shift);
+                self.move_word_forward(extend);
                 false
             }
             KeyCode::Left => {
-                self.move_horizontal(-1, shift);
+                self.move_horizontal(-1, extend);
                 false
             }
             KeyCode::Right => {
-                self.move_horizontal(1, shift);
+                self.move_horizontal(1, extend);
                 false
             }
             KeyCode::Up => {
-                self.move_vertical(-1, shift);
+                self.move_vertical(-1, extend || ctrl);
                 false
             }
             KeyCode::Down => {
-                self.move_vertical(1, shift);
+                self.move_vertical(1, extend || ctrl);
                 false
             }
             KeyCode::Home if ctrl => {
-                self.set_cursor(0, shift);
+                self.set_cursor(0, extend);
                 false
             }
             KeyCode::End if ctrl => {
-                self.set_cursor(self.rope.len_chars(), shift);
+                self.set_cursor(self.rope.len_chars(), extend);
                 false
             }
             KeyCode::Home => {
-                self.move_line_start(shift);
+                self.move_line_start(extend);
                 false
             }
             KeyCode::End => {
-                self.move_line_end(shift);
+                self.move_line_end(extend);
                 false
             }
             KeyCode::PageUp => {
-                self.move_vertical(-(self.viewport_height.max(1) as isize), shift);
+                self.move_vertical(-(self.viewport_height.max(1) as isize), extend);
                 false
             }
             KeyCode::PageDown => {
-                self.move_vertical(self.viewport_height.max(1) as isize, shift);
+                self.move_vertical(self.viewport_height.max(1) as isize, extend);
                 false
             }
             KeyCode::Esc => {
@@ -522,6 +538,7 @@ impl Editor {
             return false;
         }
         self.begin_edit(kind);
+        self.select_mode = false;
         self.delete_selection_inner();
         self.rope.insert(self.cursor, text);
         self.cursor += text.chars().count();
@@ -563,6 +580,7 @@ impl Editor {
         };
         let selected = self.rope.slice(range.clone()).to_string();
         self.begin_edit(EditKind::Other);
+        self.select_mode = false;
         let wrapped = format!("{open}{selected}{close}");
         self.rope.remove(range.clone());
         self.rope.insert(range.start, &wrapped);
@@ -630,6 +648,7 @@ impl Editor {
     }
 
     fn backspace(&mut self) -> bool {
+        self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
             return self.delete_selection_inner();
@@ -669,6 +688,7 @@ impl Editor {
     }
 
     fn delete_forward(&mut self) -> bool {
+        self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
             return self.delete_selection_inner();
@@ -694,6 +714,7 @@ impl Editor {
     }
 
     fn delete_word_backward(&mut self) -> bool {
+        self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
             return self.delete_selection_inner();
@@ -724,6 +745,7 @@ impl Editor {
     }
 
     fn delete_word_forward(&mut self) -> bool {
+        self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
             return self.delete_selection_inner();
@@ -819,6 +841,7 @@ impl Editor {
         self.preferred_col = None;
         self.last_edit = None;
         self.follow_cursor = true;
+        self.select_mode = false;
         if let Some(cache) = self.syntax.as_mut() {
             cache.reset(self.rope.len_lines());
         }
@@ -833,6 +856,7 @@ impl Editor {
             }
         } else {
             self.anchor = None;
+            self.select_mode = false;
         }
         self.cursor = cursor;
         self.preferred_col = None;
@@ -1189,21 +1213,26 @@ impl Editor {
             emitted += 1;
         }
 
-        // Paint the rest of the cursor line so the highlight reaches the edge.
-        if is_cursor_line && emitted < content_width {
+        // Paint the rest of the line so the cursor-line highlight and
+        // multi-line selections both reach the right edge.
+        if emitted < content_width {
             let selection_fill = selection
                 .map(|selection| selection.start <= line_end && selection.end > line_end)
                 .unwrap_or(false);
             let fill_style = if selection_fill {
-                Style::default().bg(SELECTION_BG)
+                Some(Style::default().bg(SELECTION_BG))
+            } else if is_cursor_line {
+                Some(Style::default().bg(CURSOR_LINE_BG))
             } else {
-                Style::default().bg(CURSOR_LINE_BG)
+                None
             };
-            if buf_style != Some(fill_style) {
-                flush_span(&mut buf, &mut buf_style, &mut spans);
-                buf_style = Some(fill_style);
+            if let Some(fill_style) = fill_style {
+                if buf_style != Some(fill_style) {
+                    flush_span(&mut buf, &mut buf_style, &mut spans);
+                    buf_style = Some(fill_style);
+                }
+                buf.push_str(&" ".repeat(content_width - emitted));
             }
-            buf.push_str(&" ".repeat(content_width - emitted));
         }
 
         flush_span(&mut buf, &mut buf_style, &mut spans);

@@ -72,13 +72,15 @@ impl Status {
             Some(Instant::now() + STATUS_TTL)
         };
     }
-    fn expire(&mut self) {
+    fn expire(&mut self) -> bool {
         if let Some(deadline) = self.deadline {
             if Instant::now() >= deadline {
                 self.text.clear();
                 self.deadline = None;
+                return true;
             }
         }
+        false
     }
     fn as_str(&self) -> &str {
         &self.text
@@ -129,6 +131,7 @@ struct Picker {
     query: String,
     selected: usize,
     total: usize,
+    running: bool,
 }
 
 impl Picker {
@@ -157,18 +160,26 @@ impl Picker {
             query: String::new(),
             selected: 0,
             total,
+            running: false,
         };
         picker.tick();
         picker
     }
-    fn tick(&mut self) {
-        self.nucleo.tick(10);
+    fn tick(&mut self) -> bool {
+        let status = self.nucleo.tick(10);
+        let mut changed = status.changed;
         let matched = self.matched() as usize;
         if matched == 0 {
-            self.selected = 0;
+            if self.selected != 0 {
+                self.selected = 0;
+                changed = true;
+            }
         } else if self.selected >= matched {
             self.selected = matched - 1;
+            changed = true;
         }
+        self.running = status.running;
+        changed
     }
     fn matched(&self) -> u32 {
         self.nucleo.snapshot().matched_item_count()
@@ -549,6 +560,7 @@ fn normalize_paste(text: &str) -> String {
 }
 
 // handling the clipboard bug
+/*
 fn copy_to_system(text: &str, clip: Option<&mut arboard::Clipboard>) {
     if let Some(cb) = clip {
         if cb.set_text(text).is_ok() {
@@ -561,6 +573,85 @@ fn copy_to_system(text: &str, clip: Option<&mut arboard::Clipboard>) {
         let _ = write!(out, "\x1b]52;c;{b64}\x07");
         let _ = out.flush();
     }
+}
+*/
+// Fixing the clipboard fall
+// handling the clipboard bug
+/// Clipboard that works on desktops, SSH sessions, tmux and headless servers.
+///
+/// Preference order:
+/// 1. Native OS clipboard (`arboard`) when a GUI session exists.
+/// 2. OSC 52 terminal escape (works through SSH/tmux when enabled).
+/// 3. An in-process buffer, so copy/paste still works with no clipboard at all.
+struct AppClipboard {
+    native: Option<arboard::Clipboard>,
+    internal: Option<String>,
+}
+
+impl AppClipboard {
+    fn new() -> Self {
+        Self {
+            native: native_clipboard(),
+            internal: None,
+        }
+    }
+
+    fn copy(&mut self, text: &str) {
+        self.internal = Some(text.to_string());
+
+        let mut native_ok = false;
+        if let Some(native) = self.native.as_mut() {
+            native_ok = native.set_text(text).is_ok();
+        }
+
+        // On SSH/tmux the native clipboard is either absent or belongs to the
+        // wrong machine, so always ask the terminal to copy as well.
+        let remote = std::env::var_os("SSH_CONNECTION").is_some()
+            || std::env::var_os("SSH_TTY").is_some()
+            || std::env::var_os("TMUX").is_some();
+        if !native_ok || remote {
+            write_osc52(text);
+        }
+    }
+
+    fn paste(&mut self) -> Option<String> {
+        if let Some(native) = self.native.as_mut()
+            && let Ok(text) = native.get_text()
+            && !text.is_empty()
+        {
+            return Some(text);
+        }
+        self.internal.clone()
+    }
+}
+
+fn native_clipboard() -> Option<arboard::Clipboard> {
+    // Avoid a pointless (and sometimes slow) GUI connection on headless Linux.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    arboard::Clipboard::new().ok()
+}
+
+/// Copy through the terminal with OSC 52, so SSH/headless sessions can copy
+/// without a GUI clipboard daemon.
+fn write_osc52(text: &str) {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+    if b64.len() > 100_000 {
+        return;
+    }
+
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{b64}\x07");
+    // tmux may block OSC 52 unless passthrough is enabled; send the wrapped
+    // form too so both `set-clipboard on` and `allow-passthrough on` work.
+    if std::env::var_os("TMUX").is_some() {
+        let _ = write!(out, "\x1bPtmux;\x1b\x1b]52;c;{b64}\x07\x1b\\");
+    } else if std::env::var_os("STY").is_some() {
+        let _ = write!(out, "\x1bP\x1b]52;c;{b64}\x07\x1b\\");
+    }
+    let _ = out.flush();
 }
 
 // Find & replace
@@ -728,41 +819,83 @@ fn promixengine(
     let mut save_as = false;
     let mut quit_after_save = false;
     let mut find: Option<FindState> = None;
-    let mut clipboard = arboard::Clipboard::new().ok();
+    let mut clipboard = AppClipboard::new();
+
+    let mut last_clock = current_clock_long();
+    let mut needs_redraw = true;
 
     loop {
-        status.expire();
-        if let Some(picker) = picker.as_mut() {
-            picker.tick();
+        //status.expire();
+        //if let Some(picker) = picker.as_mut() {
+        //    picker.tick();
+        //}
+        if status.expire() {
+            needs_redraw = true;
         }
-        let tabs_info: Vec<(String, bool, bool)> = tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| (tab.title(), index == active, tab.dirty))
-            .collect();
-        terminal.draw(|frame| {
-            render(
-                frame,
-                &mut tabs[active],
-                &tabs_info,
-                status.as_str(),
-                confirm_quit,
-                show_help,
-                jump_input.as_deref(),
-                new_file_input.as_deref(),
-                save_as,
-                find.as_ref(),
-                picker.as_ref(),
-            )
-        })?;
+        if let Some(picker) = picker.as_mut()
+            && picker.tick()
+        {
+            needs_redraw = true;
+        }
+        let clock = current_clock_long();
+        if clock != last_clock {
+            last_clock = clock;
+            needs_redraw = true;
+        }
 
+        if needs_redraw {
+            let tabs_info: Vec<(String, bool, bool)> = tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| (tab.title(), index == active, tab.dirty))
+                .collect();
+            terminal.draw(|frame| {
+                render(
+                    frame,
+                    &mut tabs[active],
+                    &tabs_info,
+                    status.as_str(),
+                    confirm_quit,
+                    show_help,
+                    jump_input.as_deref(),
+                    new_file_input.as_deref(),
+                    save_as,
+                    find.as_ref(),
+                    picker.as_ref(),
+                )
+            })?;
+            needs_redraw = false;
+        }
+        /*
+                let tabs_info: Vec<(String, bool, bool)> = tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| (tab.title(), index == active, tab.dirty))
+                    .collect();
+                terminal.draw(|frame| {
+                    render(
+                        frame,
+                        &mut tabs[active],
+                        &tabs_info,
+                        status.as_str(),
+                        confirm_quit,
+                        show_help,
+                        jump_input.as_deref(),
+                        new_file_input.as_deref(),
+                        save_as,
+                        find.as_ref(),
+                        picker.as_ref(),
+                    )
+                })?;
+        */
         let mut timeout = status.poll_timeout().min(time_until_next_minute());
-        if picker.is_some() {
+        if picker.as_ref().is_some_and(|picker| picker.running) {
             timeout = timeout.min(Duration::from_millis(50));
         }
         if !event::poll(timeout)? {
             continue;
         }
+        needs_redraw = true;
 
         match event::read()? {
             Event::Key(key) => {
@@ -1141,6 +1274,18 @@ fn promixengine(
                     }
                     continue;
                 }
+                if matches!(key.code, KeyCode::F(8))
+                    || (key.modifiers.contains(KeyModifiers::CONTROL))
+                        && key.code == KeyCode::Char(' ')
+                {
+                    tabs[active].editor.toggle_select_mode();
+                    if tabs[active].editor.select_mode() {
+                        status.set("[SELECT][➤ Arrows extend, F8/Ctrl+Space/Esc exits]");
+                    } else {
+                        status.set("[SELECT][➤ off]");
+                    }
+                    continue;
+                }
 
                 // Tab switching: Ctrl+P previous, Ctrl+Y next (also
                 // Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgUp / Ctrl+PgDn).
@@ -1267,23 +1412,34 @@ fn promixengine(
                     continue;
                 }
 
-                //ctrl + c handler
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+                // Ctrl+C / Ctrl+Insert copy. Headless/SSH sessions fall back to
+                // OSC 52 plus an internal buffer automatically.
+                let copy_shortcut = key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(
+                        key.code,
+                        KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Insert
+                    );
+                if copy_shortcut {
                     if let Some(text) = tabs[active].editor.selected_text() {
-                        copy_to_system(&text, clipboard.as_mut());
+                        clipboard.copy(&text);
                         status.set("[COPIED]");
                     }
                     continue;
                 }
 
-                //ctrl+v handler
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('v') {
-                    if let Some(clipboard) = clipboard.as_mut() {
-                        if let Ok(text) = clipboard.get_text() {
+                // Ctrl+V / Shift+Insert paste. Uses the native clipboard when
+                // available, then the internal buffer for headless sessions.
+                let paste_shortcut = (key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')))
+                    || (key.modifiers.contains(KeyModifiers::SHIFT) && key.code == KeyCode::Insert);
+                if paste_shortcut {
+                    match clipboard.paste() {
+                        Some(text) => {
                             if tabs[active].editor.insert_str(&normalize_paste(&text)) {
                                 tabs[active].dirty = true;
                             }
                         }
+                        None => status.set("[PASTE][➤ No clipboard; use terminal paste]"),
                     }
                     continue;
                 }
@@ -1579,6 +1735,12 @@ fn render(
     if tab.dirty {
         left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
     }
+    if tab.editor.select_mode() {
+        left_spans.push(Span::styled(
+            " [SELECT]",
+            Style::default().fg(bg).bg(yellow),
+        ));
+    }
 
     if let Some(find) = find {
         let (arrow, value) = match find.field {
@@ -1634,12 +1796,25 @@ fn render(
 
     // show help inner menu holder
     if show_help {
-        let popup_area = centered_rect(52, 24, frame.area());
+        let popup_area = centered_rect(52, 26, frame.area());
         frame.render_widget(Clear, popup_area);
 
         let key_style = Style::default().fg(accent).bg(bg);
         let text_style = Style::default().fg(fg).bg(bg);
         let help_lines = vec![
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [TAB][➤ ", key_style),
+                Span::styled("       Find/replace field ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Esc][➤ ", key_style),
+                Span::styled("       Close help/cancel ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [y/n][➤ ", key_style),
+                Span::styled("       Save all / Discard all on quit ", text_style),
+            ]),
             Line::from(""),
             Line::from(vec![
                 Span::styled(" [Ctrl + h][➤ ", key_style),
@@ -1711,16 +1886,8 @@ fn render(
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [TAB][➤ ", key_style),
-                Span::styled("      Find/replace field ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Esc][➤ ", key_style),
-                Span::styled("      Close help/cancel ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [y / n][➤ ", key_style),
-                Span::styled("    Save all / Discard all on quit ", text_style),
+                Span::styled(" [F8/Ctrl + Space][➤ ", key_style),
+                Span::styled(" Select mode (TTY)", text_style),
             ]),
         ];
 

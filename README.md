@@ -4,7 +4,7 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.1.5--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.1.6--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
@@ -29,9 +29,9 @@
 - **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace into tabs with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required. Skips hidden dotfiles and dotfolders by default unless opened directly on a hidden folder (`promix .config`).
 - **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
-- **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
-- **Hybrid Clipboard Integration** — Uses native OS clipboard (`arboard`) with automatic Base64 **OSC 52** terminal escape fallback for headless and SSH sessions.
-- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with smart path shortening (`…/parent/file` on narrow terminals), dirty-file marker (`🌿`), 4-second auto-expiring status notifications, live 12-hour clock, global `Ctrl+Q` unsaved-tabs confirmation modal, and RAII terminal restoration on exit or panic.
+- **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+Up`/`Down` / `Ctrl+A` selection, TTY-friendly Select Mode (`F8` / `Ctrl+Space`), mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
+- **3-Tier Clipboard Integration (`AppClipboard`)** — Prefers native OS clipboard (`arboard`, skipped cleanly on headless Linux without `DISPLAY`/`WAYLAND_DISPLAY`), sends Base64 **OSC 52** escapes automatically over SSH/`tmux` (with `tmux` & GNU `screen` passthrough wrappers), and keeps an in-process buffer so `Ctrl+C`/`Ctrl+Insert` and `Ctrl+V`/`Shift+Insert` still work on headless servers.
+- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with smart path shortening (`…/parent/file` on narrow terminals), dirty-file marker (`🌿`), `[SELECT]` select-mode badge, 4-second auto-expiring status notifications, live 12-hour clock, dirty-checked smart redraw loop (`needs_redraw`), global `Ctrl+Q` unsaved-tabs confirmation modal, and RAII terminal restoration on exit or panic.
 
 ---
 
@@ -133,9 +133,11 @@ promix <file_name>
 | `Ctrl + J` | Jump to a specific line number |
 | `Ctrl + H` | Toggle the `[KEYBINDINGS]` help overlay |
 | `Ctrl + A` | Select entire document |
+| `F8` / `Ctrl + Space` | Toggle Select Mode (`[SELECT]`) — arrows extend selection on TTY/headless |
 | `Ctrl + F` | Open Find bar (case-insensitive by default; `Tab` to Replace) |
 | `Ctrl + G` | Open Global Find & Replace bar |
-| `Ctrl + C` / `Ctrl + V` | Copy / Paste (OS clipboard + OSC 52 fallback) |
+| `Ctrl + C` / `Ctrl + Insert` | Copy (`arboard` + OSC 52 w/ `tmux`/`screen` + internal buffer) |
+| `Ctrl + V` / `Shift + Insert` | Paste (native clipboard + internal buffer fallback) |
 | `Ctrl + Z` / `Ctrl + R` | Undo / Redo (up to 100 coalesced snapshots) |
 | `Ctrl + Left` / `Ctrl + Right` | Jump by word (`+ Shift` to extend selection) |
 | `Ctrl + Backspace` / `Ctrl + Delete` | Delete word backward / forward |
@@ -219,10 +221,10 @@ promix/
 - [x] Multi-tab workspace (`Ctrl+P` / `Ctrl+Y` / `Ctrl+W`), inline `[SAVE AS]` for unnamed buffers, multi-tab `Ctrl+Q` unsaved-changes handler & status-bar path shortener
 - [x] **v0.1.4-beta:** Wider `Ctrl+O` fuzzy finder (`100×30`), compact idle status-bar path bounds (`8–20` chars), SHA-256 checksum & optional `aria2c` installer/updater acceleration with API rate-limit fallback, and Windows `promix.ico` shortcut integration
 - [x] **v0.1.5-beta:** Added `-v` / `--version` CLI output, cleaner default dotfile/dotfolder filtering in the `Ctrl+O` fuzzy finder (with automatic opt-in for `promix .hidden-dir`), and version-tracking installers/updaters (SHA-256 digest fallback for older installs, current→target reporting & up-to-date skip in `promix-update`)
+- [x] **v0.1.6-beta:** Headless / server mode support completed — 3-tier `AppClipboard` (`arboard` headless guard, SSH/`tmux`/`screen` OSC 52 passthrough & internal buffer + `Ctrl+Insert`/`Shift+Insert`), TTY Select Mode (`F8` / `Ctrl+Space` with `[SELECT]` badge) & `Ctrl+Up`/`Down` selection, dirty-checked smart redraw loop (`needs_redraw`), and updated `52×26` `[KEYBINDINGS]` modal
 
 ### Planned
 - [ ] Regex pattern search
-- [ ] Headless mode for server
 - [ ] LSP integration & autosuggestion
 - [ ] Custom user themes & configuration
 - [ ] Session persistence & crash-recovery backups

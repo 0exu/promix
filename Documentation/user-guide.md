@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.5-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.1.6-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -151,7 +151,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.5-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.6-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -207,6 +207,7 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
 - **Left Zone:**
   - `[PROMIX][☯]` identity badge.
   - `🌿` dirty indicator whenever the active tab has unsaved changes.
+  - `[SELECT]` badge when Select Mode (`F8` / `Ctrl + Space`) is active.
   - Active inline prompt when using **Find/Replace** (`[FIND]`, `[EXACT]`, `[GLOBAL]`, `[GLOBAL-EXACT]`), **New File** (`[NEW FILE]`), **Save As** (`[SAVE AS]`), or **Jump to Line** (`[JUMP TO]`).
   - Auto-expiring status messages (`4`-second TTL, e.g., `[OPENED]`, `[COPIED]`, `[UNDO]`, `[REDO]`, `[JUMPED-ON]`, `[TAB]`, `[PROMIX][➤ Saved ...]`), returning to `[➤] <path>` once expired.
   - **Smart Path Shortening:** Long paths automatically adapt to compact terminal widths (clamped between `8` and `20` characters when idle)—showing the full path when it fits, then `…/<parent>/<file>`, then the bare filename, or left-truncating with `…` so `[LN][COL]` and the clock stay unobstructed.
@@ -230,9 +231,10 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
 - **Page Scrolling:** `PageUp` / `PageDown` scroll by one viewport height.
 
 ### Selection
-- **Keyboard Selection:** Hold `Shift` with any movement key (`Left`, `Right`, `Up`, `Down`, `Ctrl+Left`, `Ctrl+Right`, `Home`, `End`, `Ctrl+Home`, `Ctrl+End`, `PageUp`, `PageDown`) to start or extend a selection.
+- **Keyboard Selection:** Hold `Shift` with any movement key (`Left`, `Right`, `Up`, `Down`, `Ctrl+Left`, `Ctrl+Right`, `Home`, `End`, `Ctrl+Home`, `Ctrl+End`, `PageUp`, `PageDown`) to start or extend a selection. `Ctrl + Up` and `Ctrl + Down` also extend selection vertically.
+- **Select Mode (TTY / Headless Friendly):** Press **`F8`** or **`Ctrl + Space`** to toggle Select Mode (displays `[SELECT]` on the status bar). While active, regular movement keys extend your selection without holding `Shift`. Press `F8`, `Ctrl + Space`, or `Esc` to exit.
 - **Select All:** `Ctrl + A` selects the entire document.
-- **Clear Selection:** `Esc` cancels the active selection.
+- **Clear Selection:** `Esc` cancels the active selection (and exits Select Mode).
 
 ### Editing, Tab Stops & Undo/Redo
 - **Insertion & Deletion:** Standard typing, `Enter` for newlines, `Backspace` / `Delete` for single-character or selection deletion (handling `\r\n` CRLF pairs cleanly).
@@ -343,8 +345,15 @@ Promix highlights matches live across the active buffer (matching literal querie
 
 ## 10. Clipboard & Bracketed Paste
 
-- **Copy (`Ctrl + C`):** Copies selected text to the OS clipboard via `arboard`. If no native clipboard daemon is available (such as SSH sessions or headless servers), Promix automatically falls back to an **OSC 52** terminal escape sequence (`\x1b]52;c;<base64>\x07`, up to `100,000` Base64 bytes).
-- **Paste (`Ctrl + V` or Terminal Paste):** Reads from `arboard` on `Ctrl + V` or handles terminal bracketed paste (`Event::Paste`). Line endings (`\r\n` and `\r`) are normalized to `\n` automatically.
+Promix uses a **3-tier `AppClipboard`** so copy/paste works across desktop GUIs, SSH sessions, `tmux`, GNU `screen`, and headless Linux servers:
+
+- **Copy (`Ctrl + C` or `Ctrl + Insert`):**
+  1. Always stores the selection in an **in-process internal buffer** (`internal`) so paste works inside Promix even with no GUI clipboard.
+  2. Writes to the native OS clipboard via `arboard` when a GUI session exists (on Linux, skips connecting when both `DISPLAY` and `WAYLAND_DISPLAY` are unset so startup stays instant).
+  3. Automatically sends a Base64 **OSC 52** terminal escape sequence (`\x1b]52;c;<base64>\x07`, up to `100,000` Base64 bytes) whenever native copy fails **or** when `SSH_CONNECTION`, `SSH_TTY`, or `TMUX` is set—including wrapped passthrough sequences for **`tmux`** (`\x1bPtmux;...\x1b\\`) and **GNU `screen`** (`STY`, `\x1bP...\x1b\\`).
+- **Paste (`Ctrl + V`, `Shift + Insert`, or Terminal Paste):**
+  - Checks the native OS clipboard (`arboard`) first, then falls back to Promix's internal buffer on headless/SSH sessions (showing `[PASTE][➤ No clipboard; use terminal paste]` if neither has text).
+  - Also handles terminal bracketed paste (`Event::Paste`). Line endings (`\r\n` and `\r`) are normalized to `\n` automatically.
 - **Prompt Paste Support:** Pasting while the Fuzzy File Finder or New File / Save As prompt is open inserts single-line text into the prompt.
 
 ---
@@ -391,11 +400,13 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 | `Ctrl + J` | Jump to line number |
 | `Ctrl + H` | Toggle `[KEYBINDINGS]` help overlay |
 | `Ctrl + A` | Select all text |
-| `Ctrl + C` | Copy selection (OS clipboard + OSC 52 fallback) |
-| `Ctrl + V` | Paste from OS clipboard |
+| `F8` / `Ctrl + Space` | Toggle Select Mode (`[SELECT]`) for TTY / headless terminals |
+| `Ctrl + C` / `Ctrl + Insert` | Copy selection (`arboard` + OSC 52 w/ `tmux`/`screen` + internal buffer) |
+| `Ctrl + V` / `Shift + Insert` | Paste from native clipboard or internal buffer |
 | `Ctrl + Z` | Undo last edit (100-step history) |
 | `Ctrl + R` | Redo reverted edit |
 | `Ctrl + Left` / `Ctrl + Right` | Move cursor by word (`+ Shift` to select) |
+| `Ctrl + Up` / `Ctrl + Down` | Extend selection vertically |
 | `Ctrl + Backspace` / `Ctrl + Delete` | Delete word backward / forward |
 | `Home` / `End` | Start / end of current line (`+ Shift` to select) |
 | `Ctrl + Home` / `Ctrl + End` | Start / end of file (`+ Shift` to select) |
@@ -433,13 +444,12 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 ### Practical Tips
 - **Linux Setup Script Fails on Missing Command:** `setup-linux.sh` and `promix-update.sh` require `curl`, `jq`, `sudo`, and `sha256sum` (and optionally `aria2c` for faster 16-connection downloads). Install any missing package with your distro's package manager (for example, `sudo apt install curl jq coreutils aria2` or `sudo pacman -S curl jq coreutils aria2`) and re-run the installer.
 - **First Source Build Offline Error:** Running `cargo build --offline` on a brand-new machine before crates are cached will fail. Run `cargo build` or `cargo build --release` once with internet access; all later builds work with `--offline`.
-- **Clipboard over SSH / Headless Terminals:** Ensure your local terminal emulator supports **OSC 52** clipboard sequences when copying from a remote machine without an X11/Wayland clipboard daemon.
+- **Clipboard over SSH / Headless Terminals:** Promix automatically handles SSH, `tmux`, and GNU `screen` via OSC 52 passthrough and an internal copy/paste buffer (`Ctrl+C`/`Ctrl+Insert`, `Ctrl+V`/`Shift+Insert`). Ensure your local terminal emulator supports **OSC 52** to copy outward to your desktop clipboard; to paste text *from* your local laptop into SSH, use your terminal emulator's paste shortcut (handled via Bracketed Paste).
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.5-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.1.6-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
-- **Headless / Server Mode:** Dedicated server/headless execution workflow.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.
 - **Custom Themes & Settings:** User-configurable light/dark themes, custom keybindings, and editor preferences.
 - **Session Persistence & Crash Recovery:** Automatic workspace session restoration and backup recovery.
