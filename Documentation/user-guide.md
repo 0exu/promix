@@ -122,8 +122,17 @@ Ready-to-run executables are included directly in the repository under [`Binary-
 Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
 
 ```bash
+# From GitHub
 git clone https://github.com/0exu/promix.git
 cd promix/code-part
+
+# From GitLab
+git clone https://gitlab.com/0warn/Promix.git
+cd Promix/code-part
+
+# From CodeBerg
+git clone https://codeberg.org/0warn/Promix.git
+cd Promix/code-part
 
 # First build (fetches crates over the network; later builds can use --offline)
 cargo build
