@@ -1,0 +1,236 @@
+<div align="center">
+
+<h1><img src="./Ui-components/minimal-logo.png" alt="Promix Logo" width="44" align="absmiddle" />&nbsp; Promix</h1>
+
+**A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
+
+[![Version](https://img.shields.io/badge/version-v0.1.5--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
+
+*Zero-config ergonomics • Multi-tab editing • Ropey text engine • Syntax highlighting • Built-in Nucleo fuzzy finder • Find & Replace • Auto-pairs & auto-indent*
+
+</div>
+
+---
+
+## Overview
+
+**Promix** is a lightweight, memory-safe terminal text editor written in **100% Pure Rust**. Designed for speed, predictability, and cross-platform consistency across Linux terminals, Alacritty, and Windows Terminal, Promix pairs a scalable [`ropey`](https://docs.rs/ropey) B-tree text buffer with multi-tab editing, incremental [`two-face`](https://docs.rs/two-face) syntax highlighting, an integrated [`nucleo`](https://docs.rs/nucleo) fuzzy file finder, smart coding assistance, and a clean [`ratatui`](https://ratatui.rs/) interface—all inside a single self-contained native binary.
+
+---
+
+## Key Features
+
+- **Multi-Tab Workspace & Unsaved-File Handler** — Manage multiple open files in a top tab strip (appearing automatically once a second tab opens) with `Ctrl+P` / `Ctrl+Y` navigation and `Ctrl+W` close protection. Unnamed buffers prompt `[SAVE AS]` on `Ctrl+S`, and `Ctrl+Q` lists every unsaved tab (`y` saves all named tabs and prompts `[SAVE AS]` for unnamed ones; `n` discards all; `Esc` cancels).
+- **Scalable Rope Text Engine (`ropey`)** — Removes fixed line-count ceilings (`>100k` lines), delivering smooth scrolling, `O(log N)` edits, streaming buffered saves (`BufWriter`), and 100-step coalesced undo/redo history.
+- **Incremental Syntax Highlighting (`two-face`)** — Language-aware highlighting via `syntect` and the embedded `ColdarkDark` theme with a 64-line checkpoint cache, lazy viewport parsing, and automatic invalidation on edits, undo, and redo.
+- **Built-in Fuzzy File Finder (`nucleo`)** — Open files anywhere in your workspace into tabs with `Ctrl+O`, or create new files on the fly with `Ctrl+N`—no external `fzf` installation required. Skips hidden dotfiles and dotfolders by default unless opened directly on a hidden folder (`promix .config`).
+- **Live Find & Replace** — Highlight all matches across the buffer in real time with `Ctrl+F` (step-by-step find/replace) or `Ctrl+G` (global replace), defaulting to case-insensitive matching with a `Ctrl+E` exact-match toggle.
+- **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (with selection wrapping, over-typing, and smart apostrophe handling) plus 4-space nested indentation and empty-block splitting.
+- **Modern Editing & Navigation** — Word-wise cursor movement and deletion, `Shift+Arrow` / `Ctrl+A` selection, mouse click/drag selection, 2D mouse wheel scrolling, and `Ctrl+J` jump-to-line.
+- **Hybrid Clipboard Integration** — Uses native OS clipboard (`arboard`) with automatic Base64 **OSC 52** terminal escape fallback for headless and SSH sessions.
+- **Safety & Terminal Polish** — Line-number gutter, active line highlight, dual-zone status bar with smart path shortening (`…/parent/file` on narrow terminals), dirty-file marker (`🌿`), 4-second auto-expiring status notifications, live 12-hour clock, global `Ctrl+Q` unsaved-tabs confirmation modal, and RAII terminal restoration on exit or panic.
+
+---
+
+## Quick Start
+
+### Option 1: One-Command Setup (Recommended)
+
+**Linux** (installs binary, `promix.desktop`, icon & `promix-update`; requires `curl`, `jq`, `sudo`; `aria2c` makes the download faster but is optional):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-linux.sh | bash
+```
+
+**Windows** (installs `promix.exe`, Start Menu shortcut, adds to User `PATH` & installs `promix-update` — no admin required; `aria2c` makes the download faster but is optional):
+
+```cmd
+:: Command Prompt (cmd.exe)
+curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([Console]::In.ReadToEnd())"
+```
+
+```powershell
+# PowerShell
+irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-windows.ps1 | iex
+```
+
+Once installed on **Linux or Windows**, launch with `promix` (check your version with `promix -v`) and update anytime with:
+
+```bash
+promix-update
+```
+
+> `promix-update` tracks your installed release version, shows `Current version` vs. `Target version` (auto-detecting older installs by SHA-256 digest), and skips the download when you are already on the latest release.
+
+### Option 2: Prebuilt Release Binaries
+
+Standalone executables for Linux and Windows are included directly in [`Binary-library/`](./Binary-library):
+
+- **Linux:** `./Binary-library/promix`
+- **Windows:** `.\Binary-library\promix.exe`
+
+### Option 3: Build from Source
+
+Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (Edition 2024).
+
+```bash
+# Clone the repository
+git clone https://github.com/0exu/promix.git
+cd promix/code-part
+
+# First build (downloads crates; subsequent builds can pass --offline)
+cargo build
+
+# Optimized release build
+cargo build --release
+```
+
+The compiled release binary will be available at `code-part/target/release/promix` (or `promix.exe` on Windows).
+
+---
+
+## Usage
+
+```bash
+# Check installed version
+promix -v    # or promix --version
+
+# Open the current working directory (press Ctrl+O to browse files)
+promix .
+
+# Open an existing file or project directory (pass a .folder to include hidden files)
+promix <path>
+
+# Create or open a file directly in the working directory
+promix <file_name>
+```
+
+---
+
+## Keybindings
+
+### Editor & File Operations
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl + S` | Save active tab (`[SAVE AS]` prompt if unnamed) |
+| `Ctrl + Q` | Quit editor globally (lists all unsaved tabs if any are dirty) |
+| `Ctrl + O` | Open built-in `nucleo` fuzzy file finder (opens in a new tab) |
+| `Ctrl + N` | Create a new file in the workspace root (opens in a new tab) |
+| `Ctrl + P` / `Ctrl + Y` | Switch to previous / next tab (also `Ctrl+Shift+Tab`/`Ctrl+Tab`, `Ctrl+PgUp`/`PgDn`) |
+| `Ctrl + W` | Close active tab (dirty tabs and the last tab are protected) |
+| `Ctrl + J` | Jump to a specific line number |
+| `Ctrl + H` | Toggle the `[KEYBINDINGS]` help overlay |
+| `Ctrl + A` | Select entire document |
+| `Ctrl + F` | Open Find bar (case-insensitive by default; `Tab` to Replace) |
+| `Ctrl + G` | Open Global Find & Replace bar |
+| `Ctrl + C` / `Ctrl + V` | Copy / Paste (OS clipboard + OSC 52 fallback) |
+| `Ctrl + Z` / `Ctrl + R` | Undo / Redo (up to 100 coalesced snapshots) |
+| `Ctrl + Left` / `Ctrl + Right` | Jump by word (`+ Shift` to extend selection) |
+| `Ctrl + Backspace` / `Ctrl + Delete` | Delete word backward / forward |
+| `Home` / `End` / `PgUp` / `PgDn` | Line bounds & page navigation (`Ctrl+Home`/`End` for file bounds) |
+| `Esc` | Cancel selection or close active modal |
+
+### Find & Replace (`Ctrl + F` / `Ctrl + G`)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Type` | Update query / replacement and highlight matches live |
+| `Ctrl + E` | Toggle exact (case-sensitive) matching |
+| `Tab` / `Shift + Tab` | Switch between Find and Replace fields |
+| `Enter` | Jump to next match / replace current match (`Ctrl+F`) or replace all (`Ctrl+G`) |
+| `Esc` | Close Find/Replace bar and clear match highlights |
+
+### Fuzzy File Finder (`Ctrl + O`)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Type` | Filter workspace files in real time |
+| `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
+| `PgUp` / `PgDn` / `Home` / `End` | Jump across results |
+| `Ctrl + U` | Clear search query |
+| `Enter` | Open selected file in a new tab (or focus existing tab) |
+| `Esc` / `Ctrl + O` | Close file finder |
+
+---
+
+## Tech Stack
+
+| Component | Crate / Tool | Purpose |
+| :--- | :--- | :--- |
+| **Language** | Rust (Edition 2024) | Memory safety, zero-cost abstractions, native binaries |
+| **TUI Framework** | `ratatui` `0.30` | Layout engine, rounded frames, status bar, modals |
+| **Terminal Backend** | `crossterm` `0.29` | Cross-platform raw mode, keyboard/mouse/paste events |
+| **Text Buffer** | `ropey` `1.6.1` | Scalable UTF-8 B-tree rope & streaming file writes |
+| **Syntax Highlighting** | `two-face` `0.5` (`syntect-fancy`) | Incremental language highlighting (`ColdarkDark` theme, 64-line checkpoints) |
+| **Fuzzy Matcher** | `nucleo` `0.5.0` | High-speed `fzf`-style workspace file search |
+| **Search Engine** | `regex` `1` | Case-insensitive & exact-match literal search/replace |
+| **Unicode Metrics** | `unicode-width` `0.2` | Accurate cell widths for tabs, UTF-8, and mouse clicks |
+| **Clipboard** | `arboard` `3` + `base64` `0.22` | Native clipboard with OSC 52 terminal fallback |
+| **Clock & Diagnostics** | `time` `0.3` + `color-eyre` `0.6.5` | Local 12-hour clock & structured panic hooks |
+
+---
+
+## Project Structure
+
+```text
+promix/
+├── Binary-library/           # Prebuilt Linux & Windows release binaries
+├── code-part/
+│   ├── Cargo.toml          # Package manifest & dependencies
+│   ├── Cargo.lock          # Locked dependency graph for offline builds
+│   └── src/
+│       ├── main.rs         # CLI entry, multi-tab state, Save-As/quit guard, Nucleo picker, Find/Replace & UI
+│       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
+├── Documentation/          # User guide and detailed documentation
+├── setup-promix/           # Linux & Windows installers, updaters (promix-update) & .desktop entry
+├── Ui-components/          # Project logos and branding assets
+├── plan-files/             # Architecture plans, proposal, testing checklist & report
+├── LICENSE                 # BSD 3-Clause License
+└── README.md
+```
+
+---
+
+## Roadmap
+
+### Completed
+- [x] Cross-platform terminal lifecycle & Windows Terminal / Alacritty UI compatibility fixes
+- [x] `ratatui` viewport with line-number gutter, full-row cursor highlight & minimal dark theme
+- [x] Dual-zone status bar with dirty indicator, auto-expiring messages & 12-hour local clock
+- [x] Core editing, `Ctrl+A` select all, 2D scrolling & horizontal scroll rendering fixes, mouse selection & `Ctrl+J` jump-to-line
+- [x] Clipboard copy/paste with Base64 OSC 52 fallback & 100-step coalesced undo/redo
+- [x] Scalable `ropey` text-buffer backend (removing line-count limits)
+- [x] Extension-gated auto-pairs (`()`, `[]`, `{}`, `""`, `''`) & context-aware auto-indentation
+- [x] Built-in `nucleo` fuzzy file opener (`Ctrl+O`) & workspace file creator (`Ctrl+N`)
+- [x] Find & replace (case-insensitive search, `Ctrl+E` exact-match toggle, live match highlighting & global replace)
+- [x] Incremental syntax highlighting (`two-face` + `syntect-fancy` with `ColdarkDark` theme & 64-line checkpoint cache)
+- [x] Multi-tab workspace (`Ctrl+P` / `Ctrl+Y` / `Ctrl+W`), inline `[SAVE AS]` for unnamed buffers, multi-tab `Ctrl+Q` unsaved-changes handler & status-bar path shortener
+- [x] **v0.1.4-beta:** Wider `Ctrl+O` fuzzy finder (`100×30`), compact idle status-bar path bounds (`8–20` chars), SHA-256 checksum & optional `aria2c` installer/updater acceleration with API rate-limit fallback, and Windows `promix.ico` shortcut integration
+- [x] **v0.1.5-beta:** Added `-v` / `--version` CLI output, cleaner default dotfile/dotfolder filtering in the `Ctrl+O` fuzzy finder (with automatic opt-in for `promix .hidden-dir`), and version-tracking installers/updaters (SHA-256 digest fallback for older installs, current→target reporting & up-to-date skip in `promix-update`)
+
+### Planned
+- [ ] Regex pattern search
+- [ ] Headless mode for server
+- [ ] LSP integration & autosuggestion
+- [ ] Custom user themes & configuration
+- [ ] Session persistence & crash-recovery backups
+
+---
+
+## Contributing
+
+Contributions are welcome!
+
+> [!IMPORTANT]
+> **Contribution Rule:** Please write and submit **human-authored code only**—do not use AI to generate or push code contributions to this repository.
+
+---
+
+## License & Author
+
+- **Author & Maintainer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))
+- **License:** Distributed under the [BSD 3-Clause License](./LICENSE).
