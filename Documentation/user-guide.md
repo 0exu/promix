@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.9-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.2.0-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -37,9 +37,9 @@
 
 ### Live Demo
 
-[![Promix Terminal Demo](../Ui-components/promix.gif)](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
+[![Promix Terminal Demo](../Ui-components/promix.gif)](https://asciinema.org/a/rX3d5S71z0fyy18H)
 
-- **Interactive Recording:** [Watch on asciinema](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
+- **Interactive Recording:** [Watch on asciinema](https://asciinema.org/a/rX3d5S71z0fyy18H)
 - **Raw Asciicast File:** [`Ui-components/promix.cast`](../Ui-components/promix.cast)
 
 ---
@@ -158,7 +158,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.9-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.2.0-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -504,7 +504,7 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 - **Split & Folder-Browser Shortcuts on Kitty / Legacy Terminals:** On startup, Promix enables Kitty's `DISAMBIGUATE_ESCAPE_CODES` keyboard enhancement flag (and cleanly pops it on exit) so terminals can distinguish `Ctrl + \` and `Ctrl + Shift + \`. Use **`Alt + O`** / **`Ctrl + D`** to toggle the folder browser inside `Ctrl + O` (and **`Ctrl + 4`** / **`Ctrl + |`** if your terminal intercepts the split keys).
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.9-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.2.0-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.
 - **Custom Themes & Settings:** User-configurable light/dark themes, custom keybindings, and editor preferences.

@@ -4,7 +4,7 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.1.9--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.2.0--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
@@ -25,9 +25,9 @@
 
 <div align="center">
 
-[![Promix Terminal Demo](./Ui-components/promix.gif)](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
+[![Promix Terminal Demo](./Ui-components/promix.gif)](https://asciinema.org/a/rX3d5S71z0fyy18H)
 
-[Watch on asciinema](https://asciinema.org/a/Iqkt0dePtnb4eXTX) &nbsp;|&nbsp; [Download Recording (`promix.cast`)](./Ui-components/promix.cast)
+[Watch on asciinema](https://asciinema.org/a/rX3d5S71z0fyy18H) &nbsp;|&nbsp; [Download Recording (`promix.cast`)](./Ui-components/promix.cast)
 
 </div>
 
@@ -244,6 +244,7 @@ promix/
 - [x] **v0.1.6-beta:** Headless / server mode support completed — 3-tier `AppClipboard` (`arboard` headless guard, SSH/`tmux`/`screen` OSC 52 passthrough & internal buffer + `Ctrl+Insert`/`Shift+Insert`), TTY Select Mode (`F8` / `Ctrl+Space` with `[SELECT]` badge) & `Ctrl+Up`/`Down` selection, dirty-checked smart redraw loop (`needs_redraw`), and updated `52×26` `[KEYBINDINGS]` modal
 - [x] **v0.1.8-beta:** Recursive binary-tree split panes (`SplitNode`: vertical `Ctrl+\` / `Ctrl+4`, horizontal `Ctrl+Shift+\` / `Ctrl+|`, nested splits, `Alt+Arrows` spatial focus, mouse-click pane focus, `Alt+W` unsplit keeping tabs open), cross-platform `FolderBrowser` inside `Ctrl+O` (`Alt+O` / `Ctrl+D` toggle, `~`/`~/`/`~\`, relative/absolute & Windows `C:\` paths), Kitty `DISAMBIGUATE_ESCAPE_CODES` keyboard enhancement flags, `Picker::tick() -> bool` redraw gating, enlarged `56×29` `[KEYBINDINGS]` modal, `base64 0.23.1` dependency update, and `proto_tests` unit tests
 - [x] **v0.1.9-beta:** Split-pane & picker polish — isolated shared-tab rendering (`Editor::render_shared()`) and accurate first-click cursor placement (`char_at_position_with_scroll()` + per-pane `last_scroll`), unified `Alt+O / Ctrl+D` folder-browser hints across status/footer/help UI, corrected `Vertical split` help label, removed leftover picker debug status text, blocked `Alt`+letter keys from leaking into picker queries, and removed the unreachable duplicate `Ctrl+Q` branch
+- [x] **v0.2.0-beta:** Removed embedded `#[cfg(test)]` test modules from `src/main.rs` and `src/editor.rs` for a leaner production source layout
 
 ### Planned
 - [ ] Regex pattern search
