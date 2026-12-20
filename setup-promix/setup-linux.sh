@@ -209,7 +209,7 @@ if [ "$UPDATE_OK" -eq 0 ]; then
   if download "$UPDATE_FILE_URL" "$UPDATE_TMP" && [ -s "$UPDATE_TMP" ] &&
      bash -n "$UPDATE_TMP" 2>/dev/null; then
     UPDATE_OK=1
-h fi
+  fi
 fi
 if [ "$UPDATE_OK" -eq 1 ]; then
   sudo install -m 755 "$UPDATE_TMP" "$DIR/promix-update.sh.new"
