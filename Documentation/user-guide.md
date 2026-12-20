@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.1.6-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.1.9-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -15,7 +15,7 @@
 5. [Core Editing, Navigation & Selection](#5-core-editing-navigation--selection)
 6. [Auto-Pairs & Smart Auto-Indentation](#6-auto-pairs--smart-auto-indentation)
 7. [Syntax Highlighting](#7-syntax-highlighting)
-8. [File Management, Multi-Tab Workspace & Safe Exit](#8-file-management-multi-tab-workspace--safe-exit)
+8. [File Management, Multi-Tab Workspace, Split Panes & Safe Exit](#8-file-management-multi-tab-workspace-split-panes--safe-exit)
 9. [Find & Replace](#9-find--replace)
 10. [Clipboard & Bracketed Paste](#10-clipboard--bracketed-paste)
 11. [Jump to Line](#11-jump-to-line)
@@ -158,7 +158,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.6-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.1.9-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -205,7 +205,7 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
 - Highlights the active tab in blue and marks any tab containing unsaved changes with `🌿`.
 
 ### B. Editor Viewport (Center Area)
-- **Rounded Frame:** Clean bordered workspace (`BorderType::Rounded`).
+- **Rounded Frame & Split Panes:** Clean bordered workspace (`BorderType::Rounded`). When split (`Ctrl + \`, `Ctrl + Shift + \`), each pane displays its own title (` <pane#> <filename>[ 🌿] `); the focused pane is highlighted with a blue accent border while inactive panes use a dimmed border.
 - **Dynamic Line-Number Gutter:** Automatically widens as your file grows past 10, 100, 1,000, or 100,000+ lines.
 - **Active Cursor Line & Reversed Block Cursor:** Highlights the full row containing the cursor and draws the block cursor inside the text layer so modal overlays always cover it cleanly.
 - **Visual Highlights:** Clearly distinguishes selected text (`LightBlue` background) and live search matches (warm yellow highlight with dark text).
@@ -223,8 +223,8 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
   - Live 12-hour local clock: `[HH:MM AM/PM]`.
 
 ### D. Modal Overlays
-- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered reference popup of active shortcuts. Press `Esc` or `Ctrl + H` to close.
-- **`][FIND FILE][` (`Ctrl + O`):** Wide (`100 × 30`) centered `nucleo` fuzzy file finder showing `<matched>/<total>` file counts cleanly even for nested paths.
+- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered (`56 × 29`) reference popup of active shortcuts, including split-pane and folder-browser bindings. Press `Esc` or `Ctrl + H` to close.
+- **`][FIND FILE][` / `][FIND FOLDER][` (`Ctrl + O`):** Wide (`100 × 30`) centered picker showing `<matched>/<total>` file counts in file mode or `<current_path>` + folder count in folder mode (warm yellow border). Toggle modes with `Alt + O` / `Ctrl + D`.
 - **`][WARNING][` (`Ctrl + Q` when unsaved):** Centered quit-confirmation popup listing unsaved tabs before exit.
 
 ---
@@ -290,14 +290,23 @@ Promix provides incremental, language-aware syntax highlighting powered by `two-
 
 ---
 
-## 8. File Management, Multi-Tab Workspace & Safe Exit
+## 8. File Management, Multi-Tab Workspace, Split Panes & Safe Exit
 
 ### Multi-Tab Workspace (`Ctrl + P` / `Ctrl + Y` / `Ctrl + W`)
 Promix keeps every open file in its own independent tab:
 - **Automatic Tab Strip:** Appears across the top row as soon as 2 or more tabs are open, marking dirty tabs with `🌿`.
 - **Smart Buffer Reuse:** Opening or creating your first file replaces an untouched empty startup buffer so no spare blank tab is left behind. Opening a file that is already open switches straight to its tab instead of duplicating it.
 - **Switching Tabs:** Press **`Ctrl + P`** for the previous tab or **`Ctrl + Y`** for the next tab (`Ctrl + Shift + Tab` / `Ctrl + Tab` and `Ctrl + PageUp` / `Ctrl + PageDown` also work).
-- **Closing Tabs (`Ctrl + W`):** Closes the active tab. Promix refuses to close a tab with unsaved edits (`[UNSAVED][➤ Save before closing this tab]`) and protects the last remaining tab.
+- **Closing Tabs (`Ctrl + W`):** When only 1 tab is open in a split view, `Ctrl + W` closes the active split pane. Otherwise it closes the active tab (refusing to close a tab with unsaved edits or the last remaining unsplit tab). To close **only a split pane** while keeping all open tabs intact, use **`Alt + W`**.
+
+### Recursive Split Panes (`SplitNode`)
+Promix uses a recursive binary split tree (`SplitNode`), so you can combine vertical and horizontal splits in any order (for example, split vertically into 2 columns, then split the right column horizontally into 3 panes):
+- **Vertical Split (Left | Right):** Press **`Ctrl + \`** (or legacy **`Ctrl + 4`** on terminals that send `0x1C`). Splits the focused pane 50/50 horizontally into left and right panes.
+- **Horizontal Split (Top / Bottom):** Press **`Ctrl + Shift + \`** (or **`Ctrl + |`**). Splits the focused pane 50/50 vertically into top and bottom panes.
+- **Initial Tab Selection:** When 2+ tabs exist, the new pane cycles to the next tab (`(current_tab + 1) % total_tabs`) and receives focus automatically. If only 1 tab is open, both panes temporarily show that tab until you open another file or switch tabs inside the focused pane.
+- **Moving Focus:** Press **`Alt + Arrow`** (`Left`, `Right`, `Up`, `Down`) to move focus spatially to the nearest pane in that direction, or **left-click** an inactive pane with the mouse (even when two panes share the same tab, the inactive view preserves the active pane's scroll offset and places the cursor at the clicked cell).
+- **Closing a Split Pane (`Alt + W`):** Closes only the currently focused split pane and moves focus to its sibling without closing any tabs.
+- **Opening Files in a Pane:** Pressing `Ctrl + O` and selecting a file (or creating a file with `Ctrl + N`) displays that file in the currently focused pane while leaving other panes untouched.
 
 ### Fuzzy File Finder (`Ctrl + O`)
 Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file picker scoped to your workspace root:
@@ -305,7 +314,21 @@ Press `Ctrl + O` anywhere in the editor to open the `nucleo`-powered fuzzy file 
 - **Smart Dotfile Filtering:** Hidden files and folders starting with `.` are skipped by default to keep results clean; launching Promix directly on a hidden folder (e.g., `promix .config` or `promix ~/.local/share/app`) automatically enables hidden-entry scanning.
 - Uses smart case matching (`CaseMatching::Smart`) and Unicode normalization (`Normalization::Smart`).
 - Displays live `<matched>/<total>` counts in the `][FIND FILE][` title bar.
-- Selecting a file opens it in a **new tab** (or switches to it if already open), leaving unsaved work in other tabs untouched.
+- Selecting a file opens it in a **new tab** (or switches to it if already open) inside the focused pane, leaving unsaved work in other tabs untouched.
+
+### Cross-Platform Folder Browser (Inside `Ctrl + O`)
+Switch from file search to directory browsing anytime the picker is open to change Promix's workspace root without restarting:
+- **Toggle Mode:** Press **`Alt + O`** or **`Ctrl + D`** to switch between `][FIND FOLDER][` and `][FIND FILE][` (your previous file index and query stay intact).
+- **Cross-Platform Path Queries:**
+  - **Linux / macOS:** Type `~`, `~/`, `~/docs`, relative paths (`../`, `src/`), or absolute paths (`/etc/`).
+  - **Windows:** Supports `~`, `~\`, `~/`, `%USERPROFILE%` (or `HOMEDRIVE` + `HOMEPATH`), and Windows drive letters such as `C:` or `C:\Projects\`.
+- **Subfolder Filtering:** Lists `..` (parent directory) followed by sorted child folders. Hidden dot-folders appear when the current folder name or your filter starts with `.`.
+- **Navigation & Choosing a Root:**
+  - `Up` / `Down` (or `Ctrl + P` / `Ctrl + N`), `PgUp` / `PgDn`, `Home` / `End` move through the folder list.
+  - `→` or `Tab` steps into the highlighted folder and updates the query path.
+  - `←` moves up one parent directory.
+  - `Enter` on a child folder sets it as the new workspace root and immediately opens `][FIND FILE][` scoped to it; pressing `Enter` on `..` navigates up into the parent folder; pressing `Enter` with no matching children selects the typed directory if it exists on disk.
+  - `Ctrl + U` clears the path query; `Esc` or `Ctrl + O` closes the picker.
 
 ### Creating a New File (`Ctrl + N`)
 Press `Ctrl + N` (either from the editor or directly inside the Fuzzy File Finder):
@@ -388,6 +411,12 @@ Open the first file, press `Ctrl + O` to open the second file in a new tab, and 
 ### How do I save a buffer I started without a filename?
 Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—type a filename like `notes.md` or `src/helper.rs` and press `Enter`.
 
+### How do I view two or three files at once?
+Press `Ctrl + \` to split vertically into two columns, then press `Ctrl + Shift + \` (or `Ctrl + |`) to split the focused pane horizontally. Move between panes with `Alt + Arrow` keys or left-click a pane, open a different file in each with `Ctrl + O`, and press `Alt + W` whenever you want to close just the focused pane while keeping all tabs open.
+
+### How do I jump to a different project folder without quitting Promix?
+Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. Type `~/` (or `~\` / `C:\` on Windows) to browse from your home or drive root, step into folders with `→` / `Tab`, and press `Enter` on your target folder to reload the file finder there.
+
 ---
 
 ## 13. Complete Keybindings Reference
@@ -401,7 +430,11 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 | `Ctrl + O` | Open file in a new tab via `nucleo` Fuzzy File Finder |
 | `Ctrl + N` | Create a new file in a new tab |
 | `Ctrl + P` / `Ctrl + Y` | Previous / next tab (also `Ctrl+Shift+Tab`/`Ctrl+Tab`, `Ctrl+PgUp`/`PgDn`) |
-| `Ctrl + W` | Close current tab (dirty tabs and the last tab are protected) |
+| `Ctrl + W` | Close current tab (or close split pane when only 1 tab remains; dirty tabs are protected) |
+| `Ctrl + \` | Vertical split (50/50; legacy `Ctrl + 4` fallback) |
+| `Ctrl + Shift + \` / `Ctrl + \|` | Horizontal split (50/50; supports nested splits) |
+| `Alt + Arrows` | Move focus spatially across split panes (left-click also focuses) |
+| `Alt + W` | Unsplit / close focused split pane while keeping all tabs open |
 | `Ctrl + F` | Open Find & step-Replace bar |
 | `Ctrl + G` | Open Global Find & Replace bar |
 | `Ctrl + J` | Jump to line number |
@@ -436,13 +469,28 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 | Shortcut | Action |
 | :--- | :--- |
 | `Type` / `Backspace` | Filter workspace files dynamically |
+| `Alt + O` / `Ctrl + D` | Toggle to Folder Browser |
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
 | `PgUp` / `PgDn` | Jump 10 items up / down |
 | `Home` / `End` | Jump to first / last matched file |
 | `Ctrl + U` | Clear search filter |
 | `Ctrl + N` | Switch directly to New File creation |
-| `Enter` | Open selected file in a new tab |
+| `Enter` | Open selected file in a new tab (inside focused pane) |
 | `Esc` / `Ctrl + O` | Close Fuzzy File Finder |
+
+### Folder Browser (Inside `Ctrl + O` → `Alt + O` / `Ctrl + D`)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Type` / `Backspace` | Type path (`~/`, `~\`, `../`, `C:\`) or filter child folders |
+| `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move folder selection up / down |
+| `PgUp` / `PgDn` / `Home` / `End` | Jump across folder entries |
+| `→` / `Tab` | Step into the highlighted directory |
+| `←` | Go up to the parent directory |
+| `Ctrl + U` | Clear folder query |
+| `Enter` | Set highlighted folder as workspace root (on `..`, steps into parent) |
+| `Alt + O` / `Ctrl + D` | Toggle back to `][FIND FILE][` |
+| `Esc` / `Ctrl + O` | Close picker |
 
 ---
 
@@ -453,9 +501,10 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 - **First Source Build Offline Error:** Running `cargo build --offline` on a brand-new machine before crates are cached will fail. Run `cargo build` or `cargo build --release` once with internet access; all later builds work with `--offline`.
 - **Clipboard over SSH / Headless Terminals:** Promix automatically handles SSH, `tmux`, and GNU `screen` via OSC 52 passthrough and an internal copy/paste buffer (`Ctrl+C`/`Ctrl+Insert`, `Ctrl+V`/`Shift+Insert`). Ensure your local terminal emulator supports **OSC 52** to copy outward to your desktop clipboard; to paste text *from* your local laptop into SSH, use your terminal emulator's paste shortcut (handled via Bracketed Paste).
 - **Windows Terminal Key Handling:** Promix filters `KeyEventKind::Press` events to prevent duplicate character input on Windows and allows `Ctrl + Alt` (`AltGr`) international character entry.
+- **Split & Folder-Browser Shortcuts on Kitty / Legacy Terminals:** On startup, Promix enables Kitty's `DISAMBIGUATE_ESCAPE_CODES` keyboard enhancement flag (and cleanly pops it on exit) so terminals can distinguish `Ctrl + \` and `Ctrl + Shift + \`. Use **`Alt + O`** / **`Ctrl + D`** to toggle the folder browser inside `Ctrl + O` (and **`Ctrl + 4`** / **`Ctrl + |`** if your terminal intercepts the split keys).
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.1.6-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.1.9-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.
 - **Custom Themes & Settings:** User-configurable light/dark themes, custom keybindings, and editor preferences.

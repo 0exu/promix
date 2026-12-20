@@ -380,21 +380,36 @@ impl Editor {
     /// Map a terminal position (absolute) to a char index in the rope.
     /// `last_area` is the editor's inner area from the most recent render.
     pub fn char_at_position(&self, position: Position) -> Option<usize> {
-        let area = self.last_area;
+        self.char_at_position_with_scroll(
+            self.last_area,
+            self.scroll_top,
+            self.scroll_left,
+            position,
+        )
+    }
+
+    /// Map a terminal position to a char index using an explicit inner rect and scroll offset.
+    pub fn char_at_position_with_scroll(
+        &self,
+        area: Rect,
+        scroll_top: usize,
+        scroll_left: usize,
+        position: Position,
+    ) -> Option<usize> {
         if area.width == 0 || area.height == 0 || !area.contains(position) {
             return None;
         }
 
         let gutter_width = num_digits(self.len_lines()) + 1;
         let row = (position.y - area.y) as usize;
-        let line = (self.scroll_top + row).min(self.len_lines().saturating_sub(1));
+        let line = (scroll_top + row).min(self.len_lines().saturating_sub(1));
         let x = (position.x - area.x) as usize;
 
         if x < gutter_width {
             return Some(self.rope.line_to_char(line));
         }
 
-        let target = self.scroll_left + x - gutter_width;
+        let target = scroll_left + x - gutter_width;
         Some(self.rope.line_to_char(line) + self.char_col_at_cell(line, target))
     }
 
@@ -468,6 +483,31 @@ impl Editor {
             }
             _ => false,
         }
+    }
+
+    /// Render an inactive split pane that shares the active pane's tab without
+    /// clobbering the active pane's viewport dimensions, scroll offsets, or `last_area`.
+    /// Returns the `(scroll_top, scroll_left)` actually used to draw this pane.
+    pub fn render_shared(&mut self, frame: &mut Frame, area: Rect) -> (usize, usize) {
+        let saved = (
+            self.scroll_top,
+            self.scroll_left,
+            self.viewport_width,
+            self.viewport_height,
+            self.last_area,
+            self.follow_cursor,
+        );
+        self.render(frame, area);
+        let rendered = (self.scroll_top, self.scroll_left);
+        (
+            self.scroll_top,
+            self.scroll_left,
+            self.viewport_width,
+            self.viewport_height,
+            self.last_area,
+            self.follow_cursor,
+        ) = saved;
+        rendered
     }
 
     /// Render the editor into `area` and draw the block cursor as part of the

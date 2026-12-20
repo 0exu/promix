@@ -1,6 +1,6 @@
 [package]
 name = "promix"
-version = "0.1.6-beta"
+version = "0.1.9-beta"
 edition = "2024"
 authors = ["Mrinal Pramanick <mrinalpramanick@duck.com>"]
 license = "BSD 3-Clause"
@@ -17,7 +17,7 @@ unicode-width = "0.2"
 #other components for clipboard and ssh base64 encode and time
 color-eyre = "0.6.5"
 arboard = { version = "3", default-features = false }
-base64 = "0.22"
+base64 = "0.23.1"
 time = { version = "0.3", features = ["local-offset"] }
 # The fuzzy file matcher and find/replace holder
 nucleo = "0.5.0"
