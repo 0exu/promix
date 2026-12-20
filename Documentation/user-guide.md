@@ -37,9 +37,9 @@
 
 ### Live Demo
 
-[![Promix Terminal Demo](../Ui-components/promix.gif)](https://asciinema.org/a/47UBFBBu8esb64J1)
+[![Promix Terminal Demo](../Ui-components/promix.gif)](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
 
-- **Interactive Recording:** [Watch on asciinema](https://asciinema.org/a/47UBFBBu8esb64J1)
+- **Interactive Recording:** [Watch on asciinema](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
 - **Raw Asciicast File:** [`Ui-components/promix.cast`](../Ui-components/promix.cast)
 
 ---

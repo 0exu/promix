@@ -25,9 +25,9 @@
 
 <div align="center">
 
-[![Promix Terminal Demo](./Ui-components/promix.gif)](https://asciinema.org/a/47UBFBBu8esb64J1)
+[![Promix Terminal Demo](./Ui-components/promix.gif)](https://asciinema.org/a/Iqkt0dePtnb4eXTX)
 
-[Watch on asciinema](https://asciinema.org/a/47UBFBBu8esb64J1) &nbsp;|&nbsp; [Download Recording (`promix.cast`)](./Ui-components/promix.cast)
+[Watch on asciinema](https://asciinema.org/a/Iqkt0dePtnb4eXTX) &nbsp;|&nbsp; [Download Recording (`promix.cast`)](./Ui-components/promix.cast)
 
 </div>
 
