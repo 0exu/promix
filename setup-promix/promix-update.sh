@@ -8,6 +8,7 @@ DIR="/usr/share/promix"
 FILE="promix"
 VERSION_FILE="$DIR/version"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/promix-update"
+LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.png"
 WIDTH=40
 
 say() { echo -e "\033[1;31m[$1][🌿]:\033[0m $2"; }
@@ -24,11 +25,12 @@ draw_bar() {  # draw_bar <percent> <label>
 mkdir -p "$CACHE"
 TMP="$CACHE/promix.download"
 VERSION_TMP="$CACHE/promix.version"
+LOGO_TMP="$CACHE/promix.png"
 LOG="$CACHE/aria2.log"
 ERRLOG="$CACHE/aria2.err"
-rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOG" "$ERRLOG"
+rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOGO_TMP" "$LOG" "$ERRLOG"
 touch "$LOG" "$ERRLOG"
-trap 'rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOG" "$ERRLOG"' EXIT
+trap 'rm -f "$TMP" "$TMP.aria2" "$VERSION_TMP" "$LOGO_TMP" "$LOG" "$ERRLOG"' EXIT
 
 for cmd in curl jq sudo sha256sum; do
   command -v "$cmd" >/dev/null || { say '!' "$cmd is required"; exit 1; }
@@ -207,6 +209,21 @@ sudo mv -f "$DIR/$FILE.new" "$DIR/$FILE"
 
 if ! save_version; then
   say '!' "Could not record version metadata (continuing)."
+fi
+
+    # ---------- update logo (only runs when a new release was installed) ----------
+say + "Updating logo..."
+if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 -o "$LOGO_TMP" "$LOGO_URL" && [ -s "$LOGO_TMP" ]; then
+  LOGO_MAGIC=$(head -c4 "$LOGO_TMP" | od -An -tx1 | tr -d ' \n')
+  if [ "$LOGO_MAGIC" = "89504e47" ]; then
+    sudo install -m 644 "$LOGO_TMP" "$DIR/promix.png.new"
+    sudo mv -f "$DIR/promix.png.new" "$DIR/promix.png"
+    sudo rm -f "$DIR/promix.svg"
+  else
+    say '!' "Downloaded logo is not a valid PNG (keeping existing icon)."
+  fi
+else
+  say '!' "Could not fetch logo (keeping existing icon)."
 fi
 
 if [ "$OLD_VERSION" = "not installed" ]; then

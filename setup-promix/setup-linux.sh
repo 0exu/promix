@@ -9,14 +9,14 @@ ADIR="/usr/share/applications"
 BIN_DIR="/usr/local/bin"
 DESKTOP_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix.desktop"
 UPDATE_FILE_URL="https://raw.githubusercontent.com/$REPO/main/setup-promix/promix-update.sh"
-LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.svg"
+LOGO_URL="https://raw.githubusercontent.com/$REPO/main/Ui-components/promix.png"
 WIDTH=40
 
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/promix-setup"
 mkdir -p "$CACHE" 2>/dev/null || CACHE="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "$CACHE/promix-setup.XXXXXX")" || exit 1
 TMP="$WORK/$ASSET"
-LOGO_TMP="$WORK/promix.svg"
+LOGO_TMP="$WORK/promix.png"
 UPDATE_TMP="$WORK/promix-update.sh"
 DESK_TMP="$WORK/promix.desktop"
 LOG="$WORK/download.log"
@@ -185,7 +185,8 @@ fi
 
 say + "Downloading the logo..."
 if download "$LOGO_URL" "$LOGO_TMP" && [ -s "$LOGO_TMP" ]; then
-  sudo install -m 644 "$LOGO_TMP" "$DIR/promix.svg"
+  sudo install -m 644 "$LOGO_TMP" "$DIR/promix.png"
+  sudo rm -f "$DIR/promix.svg"
 else
   say '!' "Could not fetch the logo (continuing without it)"
 fi
@@ -208,7 +209,7 @@ if [ "$UPDATE_OK" -eq 0 ]; then
   if download "$UPDATE_FILE_URL" "$UPDATE_TMP" && [ -s "$UPDATE_TMP" ] &&
      bash -n "$UPDATE_TMP" 2>/dev/null; then
     UPDATE_OK=1
-  fi
+h fi
 fi
 if [ "$UPDATE_OK" -eq 1 ]; then
   sudo install -m 755 "$UPDATE_TMP" "$DIR/promix-update.sh.new"

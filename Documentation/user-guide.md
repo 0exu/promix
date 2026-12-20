@@ -56,13 +56,13 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 | **Version Metadata** | `/usr/share/promix/version` | Records installed release tag for `promix-update` |
 | **Updater Script** | `/usr/share/promix/promix-update.sh` | Safe atomic release updater (`bash -n` validated) |
 | **CLI Commands** | `/usr/local/bin/promix`, `/usr/local/bin/promix-update` | Run `promix` or `promix-update` from any directory |
-| **App Icon & Menu Entry** | `/usr/share/promix/promix.svg`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
+| **App Icon & Menu Entry** | `/usr/share/promix/promix.png`, `/usr/share/applications/promix.desktop` | Launches Promix from your Linux application launcher and registers file-type associations |
 
 **Updating Promix anytime (Linux):**
 ```bash
 promix-update
 ```
-`promix-update` checks `/usr/share/promix/version` (or recovers older versions by matching your installed binary's SHA-256 digest against release assets), prints `Current version` and `Target version` (resolving redirect tags if the GitHub API is rate-limited), and exits early if you are already up to date. When a newer build is available, it downloads via `aria2c` (16 connections) or `curl`, verifies its SHA-256 checksum, and atomically swaps `/usr/share/promix/promix`—if anything fails, your existing binary stays untouched.
+`promix-update` checks `/usr/share/promix/version` (or recovers older versions by matching your installed binary's SHA-256 digest against release assets), prints `Current version` and `Target version` (resolving redirect tags if the GitHub API is rate-limited), and exits early if you are already up to date. When a newer build is available, it downloads via `aria2c` (16 connections) or `curl`, verifies its SHA-256 checksum, atomically swaps `/usr/share/promix/promix`, and refreshes `/usr/share/promix/promix.png` (PNG-verified, removing any legacy `promix.svg`)—if anything fails, your existing binary stays untouched.
 
 **Uninstalling (if needed):**
 ```bash
