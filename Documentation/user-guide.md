@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.2.0-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
+> **Version:** `v0.2.1-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause  
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -158,7 +158,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.2.0-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.2.1-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -223,8 +223,8 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
   - Live 12-hour local clock: `[HH:MM AM/PM]`.
 
 ### D. Modal Overlays
-- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered (`56 × 29`) reference popup of active shortcuts, including split-pane and folder-browser bindings. Press `Esc` or `Ctrl + H` to close.
-- **`][FIND FILE][` / `][FIND FOLDER][` (`Ctrl + O`):** Wide (`100 × 30`) centered picker showing `<matched>/<total>` file counts in file mode or `<current_path>` + folder count in folder mode (warm yellow border). Toggle modes with `Alt + O` / `Ctrl + D`.
+- **`][KEYBINDINGS][` (`Ctrl + H`):** Centered (`72 × 30`) reference popup with red-highlighted shortcuts grouped by function, including split-pane and folder-browser bindings. Press `Esc` or `Ctrl + H` to close.
+- **`][FIND FILE][` / `][FIND FOLDER][` (`Ctrl + O`):** Wide (`100 × 30`) centered picker showing `<matched>/<total>` file counts in file mode or `<current_path>` + folder count in folder mode (warm yellow border). Toggle modes with `Alt + O` / `Ctrl + D`. In folder mode, the compact `[⇄][➤ enter]` footer refers to **`Tab`** / **`→`** (enter folder) and **`←`** (parent folder).
 - **`][WARNING][` (`Ctrl + Q` when unsaved):** Centered quit-confirmation popup listing unsaved tabs before exit.
 
 ---
@@ -325,9 +325,9 @@ Switch from file search to directory browsing anytime the picker is open to chan
 - **Subfolder Filtering:** Lists `..` (parent directory) followed by sorted child folders. Hidden dot-folders appear when the current folder name or your filter starts with `.`.
 - **Navigation & Choosing a Root:**
   - `Up` / `Down` (or `Ctrl + P` / `Ctrl + N`), `PgUp` / `PgDn`, `Home` / `End` move through the folder list.
-  - `→` or `Tab` steps into the highlighted folder and updates the query path.
-  - `←` moves up one parent directory.
-  - `Enter` on a child folder sets it as the new workspace root and immediately opens `][FIND FILE][` scoped to it; pressing `Enter` on `..` navigates up into the parent folder; pressing `Enter` with no matching children selects the typed directory if it exists on disk.
+  - **`Tab`** or **`→` (Right Arrow)** enters the highlighted folder and updates the query path so you can keep browsing deeper.
+  - **`←` (Left Arrow)** moves back up one parent directory. *(The on-screen `[⇄][➤ enter]` footer and ` / Tab` status hint refer to these **`Tab`**, **`→`**, and **`←`** keys.)*
+  - **`Enter`** on a child folder selects it as the new workspace root and immediately opens `][FIND FILE][` scoped to it; pressing `Enter` on `..` navigates up into the parent folder; pressing `Enter` with no matching children selects the typed directory if it exists on disk.
   - `Ctrl + U` clears the path query; `Esc` or `Ctrl + O` closes the picker.
 
 ### Creating a New File (`Ctrl + N`)
@@ -485,8 +485,8 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 | `Type` / `Backspace` | Type path (`~/`, `~\`, `../`, `C:\`) or filter child folders |
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move folder selection up / down |
 | `PgUp` / `PgDn` / `Home` / `End` | Jump across folder entries |
-| `→` / `Tab` | Step into the highlighted directory |
-| `←` | Go up to the parent directory |
+| `Tab` / `→` (Right Arrow) | Step into the highlighted directory (`[⇄]` / `` in the picker UI) |
+| `←` (Left Arrow) | Go up to the parent directory (`[⇄]` in the picker UI) |
 | `Ctrl + U` | Clear folder query |
 | `Enter` | Set highlighted folder as workspace root (on `..`, steps into parent) |
 | `Alt + O` / `Ctrl + D` | Toggle back to `][FIND FILE][` |
@@ -504,7 +504,7 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 - **Split & Folder-Browser Shortcuts on Kitty / Legacy Terminals:** On startup, Promix enables Kitty's `DISAMBIGUATE_ESCAPE_CODES` keyboard enhancement flag (and cleanly pops it on exit) so terminals can distinguish `Ctrl + \` and `Ctrl + Shift + \`. Use **`Alt + O`** / **`Ctrl + D`** to toggle the folder browser inside `Ctrl + O` (and **`Ctrl + 4`** / **`Ctrl + |`** if your terminal intercepts the split keys).
 
 ### Planned Roadmap
-The following capabilities are planned for upcoming releases (not yet active in `v0.2.0-beta`):
+The following capabilities are planned for upcoming releases (not yet active in `v0.2.1-beta`):
 - **Regex Pattern Search:** User-authored regular-expression matching in Find & Replace.
 - **LSP Integration & Autosuggestion:** Language-server diagnostics and intelligent completions.
 - **Custom Themes & Settings:** User-configurable light/dark themes, custom keybindings, and editor preferences.

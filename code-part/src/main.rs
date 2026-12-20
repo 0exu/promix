@@ -898,11 +898,10 @@ enum PickerAction {
 
 fn is_folder_toggle_key(key: KeyEvent) -> bool {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    //let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    // Primary: Ctrl+Shift+O. Fallbacks for terminals that steal Ctrl+Shift+O: Ctrl+D or Alt+O.
-    (ctrl && (key.code == KeyCode::Char('O') || (shift && key.code == KeyCode::Char('o'))))
-        || (ctrl && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')))
+    // Primary:  For terminals that steal Ctrl+Shift+O: Ctrl+D or Alt+O.
+    (ctrl && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')))
         || (alt && matches!(key.code, KeyCode::Char('o') | KeyCode::Char('O')))
 }
 
@@ -1673,9 +1672,8 @@ fn promixengine(
                         PickerAction::Stay => {
                             if is_folder_toggle_key(key) {
                                 if picker_state.is_folder_mode() {
-                                    status.set(
-                                        "[FOLDERS][➤ Type path (~/), →/Tab enter, Enter choose]",
-                                    );
+                                    status
+                                        .set("[FOLDERS][➤ Type path (~/),  / Tab, Enter choose]");
                                 } else {
                                     status.set(
                                         "[PICKER][➤ Type to filter, Alt+O / Ctrl+D for folders]",
@@ -2673,110 +2671,113 @@ fn render(
 
     // show help inner menu holder
     if show_help {
-        let popup_area = centered_rect(56, 29, frame.area());
+        let popup_area = centered_rect(72, 30, frame.area());
         frame.render_widget(Clear, popup_area);
 
-        let key_style = Style::default().fg(accent).bg(bg);
+        let key_style = Style::default().fg(Color::Red).bg(bg);
         let text_style = Style::default().fg(fg).bg(bg);
         let help_lines = vec![
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [TAB][➤ ", key_style),
-                Span::styled("        Find/replace field ", text_style),
+                Span::styled(" [Esc]", key_style),
+                Span::styled("[➤ Close the operation window ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Esc][➤ ", key_style),
-                Span::styled("        Close help/cancel ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [y/n][➤ ", key_style),
-                Span::styled("        Save all / Discard all on quit ", text_style),
+                Span::styled(" [y/n]", key_style),
+                Span::styled("[➤ Save all / Discard all on quit ", text_style),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [Ctrl + h][➤ ", key_style),
-                Span::styled("   Open the help menu", text_style),
+                Span::styled(" [Ctrl + h]", key_style),
+                Span::styled("[➤ Open the keybinding help menu of promix ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + s][➤ ", key_style),
-                Span::styled("   Save (asks name if unnamed) ", text_style),
+                Span::styled(" [Ctrl + s]", key_style),
+                Span::styled("[➤ Save working file (asks name if unnamed)", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + q][➤ ", key_style),
-                Span::styled("   Quit promix ", text_style),
+                Span::styled(" [Ctrl + q]", key_style),
+                Span::styled("[➤ Quit promix (unsaved never close) ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + a][➤ ", key_style),
-                Span::styled("   Select all ", text_style),
+                Span::styled(" [Ctrl + a]", key_style),
+                Span::styled("[➤ Select all from working file ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + j][➤ ", key_style),
-                Span::styled("   Jump to line number ", text_style),
+                Span::styled(" [Ctrl + j]", key_style),
+                Span::styled("[➤ Jump to given line number ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + c][➤ ", key_style),
-                Span::styled("   Copy selection (clipboard)", text_style),
+                Span::styled(" [Ctrl + f]", key_style),
+                Span::styled("[➤ Find & replace (CaSe InSenSiTivE) ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + v][➤ ", key_style),
-                Span::styled("   Paste selection (clipboard)", text_style),
+                Span::styled(" [Ctrl + g]", key_style),
+                Span::styled("[➤ Global find & replace (CaSe InSenSiTivE) ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + f][➤ ", key_style),
-                Span::styled("   Find (any case) ", text_style),
+                Span::styled(" [Ctrl + e]", key_style),
+                Span::styled(
+                    "[➤ Toggle exact match for find & replace (For both) ",
+                    text_style,
+                ),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + g][➤ ", key_style),
-                Span::styled("   Global replace ", text_style),
+                Span::styled(" [Ctrl + o]", key_style),
+                Span::styled("[➤ Open file picker (ALT+o/CTRL+d for folder) ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + e][➤ ", key_style),
-                Span::styled("   Toggle exact match ", text_style),
+                Span::styled(" [Ctrl + n]", key_style),
+                Span::styled("[➤ Create a new file with name ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + o][➤ ", key_style),
-                Span::styled("   Open file in a new tab", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + n][➤ ", key_style),
-                Span::styled("   New file in a new tab", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + w][➤ ", key_style),
-                Span::styled("   Close current tab", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + y/p][➤ ", key_style),
-                Span::styled(" Next & Previous tab", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + z/r][➤ ", key_style),
-                Span::styled(" Undo & Redo changes", text_style),
+                Span::styled(" [Ctrl + w]", key_style),
+                Span::styled("[➤ Close current tab ", text_style),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [Alt + w][➤ ", key_style),
-                Span::styled("      Unsplit and make it a tab", text_style),
+                Span::styled(" [Ctrl + c/v]", key_style),
+                Span::styled(
+                    "[➤ Copy & paste selection (for gui and tty both) ",
+                    text_style,
+                ),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl + \\][➤ ", key_style),
-                Span::styled("     Vertical split", text_style),
+                Span::styled(" [Ctrl + y/p]", key_style),
+                Span::styled("[➤ Next & Previous tab ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Ctrl+Shift+\\][➤ ", key_style),
-                Span::styled(" Horizontal split", text_style),
+                Span::styled(" [Ctrl + z/r]", key_style),
+                Span::styled("[➤ Undo & Redo changes ", text_style),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [TAB / Enter]", key_style),
+                Span::styled(
+                    "[➤ After find hit enter to select and tab for new word ",
+                    text_style,
+                ),
             ]),
             Line::from(vec![
-                Span::styled(" [Alt + Arrows][➤ ", key_style),
-                Span::styled(" Switch focused split pane", text_style),
+                Span::styled(" [F8 / Ctrl + Space]", key_style),
+                Span::styled("[➤ Select form file for TTY/headless promix ", text_style),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [Alt + w]", key_style),
+                Span::styled("[➤ Unsplit and make it a tab ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [Alt+o/Ctrl+d][➤ ", key_style),
-                Span::styled(" Folder browser (inside picker)", text_style),
+                Span::styled(" [Ctrl + \\]", key_style),
+                Span::styled("[➤ Vertical split on working tab ", text_style),
             ]),
             Line::from(vec![
-                Span::styled(" [F8/Ctrl + Space][➤ ", key_style),
-                Span::styled(" Select mode for (TTY)", text_style),
+                Span::styled(" [Alt + Arrows]", key_style),
+                Span::styled("[➤ Switch focus between split pane ", text_style),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Ctrl + Shift + \\]", key_style),
+                Span::styled("[➤ Horizontal split on working tab ", text_style),
             ]),
         ];
 
@@ -2882,11 +2883,11 @@ fn render_picker(frame: &mut Frame, picker: &Picker, area: Rect) {
         );
 
         let hint = Line::from(vec![
-            Span::styled(" [→/Tab][➤ enter] ", Style::default().fg(dim).bg(bg)),
-            Span::styled(" [←][➤ up] ", Style::default().fg(dim).bg(bg)),
-            Span::styled(" [Enter][➤ set root] ", Style::default().fg(dim).bg(bg)),
+            Span::styled(" [⇄][➤ enter] ", Style::default().fg(dim).bg(bg)),
+            // Span::styled(" [←][➤ up] ", Style::default().fg(dim).bg(bg)),
+            Span::styled(" [Enter][➤ Select 🖿 ] ", Style::default().fg(dim).bg(bg)),
             Span::styled(
-                " [Alt+O / Ctrl+D][➤ files] ",
+                " [Alt+O / Ctrl+D][➤ Files 🗁 ] ",
                 Style::default().fg(dim).bg(bg),
             ),
             Span::styled(" [Esc][➤ close]", Style::default().fg(dim).bg(bg)),
@@ -2964,7 +2965,7 @@ fn render_picker(frame: &mut Frame, picker: &Picker, area: Rect) {
         Span::styled(" [↑/↓][➤ move] ", Style::default().fg(dim).bg(bg)),
         Span::styled(" [Enter][➤ open] ", Style::default().fg(dim).bg(bg)),
         Span::styled(
-            " [Alt+O / Ctrl+D][➤ folders] ",
+            " [Alt+O / Ctrl+D][➤ Folders 🗁 ] ",
             Style::default().fg(dim).bg(bg),
         ),
         Span::styled(" [Esc][➤ close]", Style::default().fg(dim).bg(bg)),
