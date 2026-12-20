@@ -35,6 +35,13 @@
 - **No Artificial Line Limits:** Backed by a [`ropey`](https://docs.rs/ropey) UTF-8 B-tree rope text engine (`ropey 1.6.1`), keeping editing and scrolling smooth even past `100,000` lines.
 - **Cross-Platform Consistency:** Runs consistently across Linux terminals, Alacritty, and Windows Terminal, with automatic RAII terminal restoration on normal exit or panic.
 
+### Live Demo
+
+[![Promix Terminal Demo](../Ui-components/promix.gif)](https://asciinema.org/a/47UBFBBu8esb64J1)
+
+- **Interactive Recording:** [Watch on asciinema](https://asciinema.org/a/47UBFBBu8esb64J1)
+- **Raw Asciicast File:** [`Ui-components/promix.cast`](../Ui-components/promix.cast)
+
 ---
 
 ## 2. Installation, Updating & Launching

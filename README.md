@@ -21,6 +21,18 @@
 
 ---
 
+## Demo
+
+<div align="center">
+
+[![Promix Terminal Demo](./Ui-components/promix.gif)](https://asciinema.org/a/47UBFBBu8esb64J1)
+
+[Watch on asciinema](https://asciinema.org/a/47UBFBBu8esb64J1) &nbsp;|&nbsp; [Download Recording (`promix.cast`)](./Ui-components/promix.cast)
+
+</div>
+
+---
+
 ## Key Features
 
 - **Multi-Tab Workspace & Unsaved-File Handler** — Manage multiple open files in a top tab strip (appearing automatically once a second tab opens) with `Ctrl+P` / `Ctrl+Y` navigation and `Ctrl+W` close protection. Unnamed buffers prompt `[SAVE AS]` on `Ctrl+S`, and `Ctrl+Q` lists every unsaved tab (`y` saves all named tabs and prompts `[SAVE AS]` for unnamed ones; `n` discards all; `Esc` cancels).
@@ -197,7 +209,7 @@ promix/
 │       └── editor.rs       # Ropey buffer, two-face syntax cache, auto-pairs, auto-indent & renderer
 ├── Documentation/          # User guide and detailed documentation
 ├── setup-promix/           # Linux & Windows installers, updaters (promix-update) & .desktop entry
-├── Ui-components/          # Project logos and branding assets
+├── Ui-components/          # Project logos, demo GIF, asciicast & branding assets
 ├── plan-files/             # Architecture plans, proposal, testing checklist & report
 ├── LICENSE                 # BSD 3-Clause License
 └── README.md
