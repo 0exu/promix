@@ -496,7 +496,6 @@ struct PickerItem {
 struct FolderEntry {
     path: PathBuf,
     label: String,
-    is_parent: bool,
 }
 
 struct FolderBrowser {
@@ -601,24 +600,27 @@ fn parse_folder_query(query: &str, fallback_dir: &Path) -> (PathBuf, String) {
 }
 
 fn list_subfolders(dir: &Path, filter: &str) -> Vec<FolderEntry> {
-    let mut out = Vec::new();
     let show_hidden = filter.starts_with('.')
         || dir
             .file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with('.'));
     let filter_lower = filter.to_lowercase();
 
-    if let Some(parent) = dir.parent() {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    // Only show `..` while browsing a directory. During a filter query it is
+    // not a match and must not steal the first selection/Enter key.
+    if filter.is_empty()
+        && let Some(parent) = dir.parent()
+    {
         out.push(FolderEntry {
             path: parent.to_path_buf(),
             label: "..".to_string(),
-            is_parent: true,
         });
     }
-
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        return out;
-    };
 
     let mut children = Vec::new();
     for entry in read_dir.flatten() {
@@ -638,7 +640,6 @@ fn list_subfolders(dir: &Path, filter: &str) -> Vec<FolderEntry> {
         children.push(FolderEntry {
             path: entry.path(),
             label: format!("{name}{}", std::path::MAIN_SEPARATOR),
-            is_parent: false,
         });
     }
 
@@ -979,12 +980,9 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent, current_root: &Path) ->
             }
             KeyCode::Enter => {
                 if let Some(entry) = fb.selected_entry().cloned() {
-                    if entry.is_parent {
-                        fb.step_into(entry.path);
-                        PickerAction::Stay
-                    } else {
-                        PickerAction::SelectRoot(entry.path)
-                    }
+                    // Enter always selects the highlighted folder, including
+                    // `..` (the parent folder). Use ←, →, or Tab to browse up.
+                    PickerAction::SelectRoot(entry.path)
                 } else {
                     let cur = fb.current_dir();
                     if cur.is_dir() {
