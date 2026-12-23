@@ -28,6 +28,7 @@ const LINE_NUMBER_FG: Color = Color::Rgb(108, 112, 134);
 const SELECTION_BG: Color = Color::LightBlue;
 const SEARCH_BG: Color = Color::Rgb(249, 226, 175);
 const SEARCH_FG: Color = Color::Rgb(17, 17, 27);
+const BRACKET_BG: Color = Color::Rgb(69, 71, 90);
 
 // Implementing the syntax highlighting
 const SYNTAX_CHECKPOINT: usize = 64;
@@ -209,6 +210,7 @@ pub struct Editor {
     auto_pairs: bool,
     auto_indent: bool,
     select_mode: bool,
+    read_only: bool,
 }
 
 impl Editor {
@@ -232,7 +234,69 @@ impl Editor {
             auto_pairs: true,
             auto_indent: true,
             select_mode: false,
+            read_only: false,
         }
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub fn text(&self) -> String {
+        self.rope.to_string()
+    }
+
+    /// Replace the whole document (used when reloading from disk or restoring
+    /// a backup) while keeping editor feature flags.
+    pub fn reset_contents(&mut self, text: &str) {
+        self.rope = Rope::from_str(text);
+        self.cursor = 0;
+        self.anchor = None;
+        self.scroll_top = 0;
+        self.scroll_left = 0;
+        self.preferred_col = None;
+        self.follow_cursor = true;
+        self.undo.clear();
+        self.redo.clear();
+        self.search_matches.clear();
+        self.last_edit = None;
+        self.select_mode = false;
+        if let Some(cache) = self.syntax.as_mut() {
+            cache.reset(self.rope.len_lines());
+        }
+    }
+
+    pub fn cursor_index(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn set_cursor_index(&mut self, cursor: usize) {
+        self.cursor = cursor.min(self.rope.len_chars());
+        self.anchor = None;
+        self.preferred_col = None;
+        self.follow_cursor = true;
+        self.select_mode = false;
+    }
+
+    pub fn scroll_offsets(&self) -> (usize, usize) {
+        (self.scroll_top, self.scroll_left)
+    }
+
+    pub fn set_scroll_offsets(&mut self, top: usize, left: usize) {
+        self.scroll_top = top;
+        self.scroll_left = left;
+        self.follow_cursor = false;
+    }
+
+    pub fn goto_line_column(&mut self, line: usize, col: usize) {
+        let line = line.min(self.len_lines().saturating_sub(1));
+        let col = self.clamp_col(line, col);
+        let cursor = self.rope.line_to_char(line) + col;
+        self.set_cursor(cursor, false);
     }
 
     // auto indent enabled (optional pahse but stil enabling)
@@ -349,6 +413,9 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(previous) = self.undo.pop() else {
             return false;
         };
@@ -358,6 +425,9 @@ impl Editor {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(next) = self.redo.pop() else {
             return false;
         };
@@ -421,8 +491,9 @@ impl Editor {
         let extend = shift || self.select_mode;
 
         match key.code {
-            // AltGr often arrives as Ctrl+Alt on Windows, so allow `alt` here.
-            KeyCode::Char(c) if !ctrl || alt => self.type_char(c),
+            // AltGr often arrives as Ctrl+Alt on Windows; allow that, but do
+            // not leak plain Alt+character chords into the buffer.
+            KeyCode::Char(c) if (!ctrl && !alt) || (ctrl && alt) => self.type_char(c),
             KeyCode::Enter => self.newline_with_indent(),
             KeyCode::Tab => self.insert_tab(),
             KeyCode::Backspace if ctrl => self.delete_word_backward(),
@@ -538,6 +609,7 @@ impl Editor {
         let bottom = (top + height).min(self.len_lines());
         let (cursor_line, cursor_col) = self.cursor();
         let selection = self.selection_range();
+        let bracket_pair = self.matching_bracket_pair();
 
         if let Some(cache) = self.syntax.as_mut() {
             cache.ensure(&self.rope, bottom);
@@ -558,11 +630,295 @@ impl Editor {
                 cursor_line,
                 cursor_col,
                 selection.as_ref(),
+                bracket_pair,
                 syntax,
             ));
         }
 
         frame.render_widget(Paragraph::new(lines), area);
+    }
+
+    fn content_line_count(&self) -> usize {
+        let lines = self.rope.len_lines();
+        if lines == 0 {
+            return 1;
+        }
+        if self.rope.len_chars() > 0 && self.rope.char(self.rope.len_chars() - 1) == '\n' {
+            lines.saturating_sub(1).max(1)
+        } else {
+            lines
+        }
+    }
+
+    fn selected_line_bounds(&self) -> (usize, usize) {
+        if let Some(range) = self.selection_range() {
+            let start_line = self.rope.char_to_line(range.start);
+            let end_line = if range.end > range.start && self.rope.char(range.end - 1) == '\n' {
+                self.rope.char_to_line(range.end - 1)
+            } else {
+                self.rope.char_to_line(range.end)
+            };
+            let end = (end_line + 1).min(self.content_line_count());
+            (
+                start_line.min(self.content_line_count()),
+                end.max(start_line + 1),
+            )
+        } else {
+            let (line, _) = self.cursor();
+            (line, (line + 1).min(self.content_line_count()))
+        }
+    }
+
+    fn line_block_range(&self, start_line: usize, end_line_excl: usize) -> Range<usize> {
+        let start = self
+            .rope
+            .line_to_char(start_line.min(self.rope.len_lines() - 1));
+        let end = if end_line_excl < self.rope.len_lines() {
+            self.rope.line_to_char(end_line_excl)
+        } else {
+            self.rope.len_chars()
+        };
+        start..end
+    }
+
+    fn replace_range_edit(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        new_cursor: usize,
+        new_anchor: Option<usize>,
+    ) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let old = self.rope.slice(range.clone()).to_string();
+        if old == replacement {
+            return false;
+        }
+        self.begin_edit(EditKind::Other);
+        self.rope.remove(range.clone());
+        self.rope.insert(range.start, replacement);
+        self.cursor = new_cursor.min(self.rope.len_chars());
+        self.anchor = new_anchor.map(|a| a.min(self.rope.len_chars()));
+        self.preferred_col = None;
+        self.select_mode = false;
+        self.last_edit = Some((EditKind::Other, Instant::now()));
+        self.follow_cursor = true;
+        if let Some(cache) = self.syntax.as_mut() {
+            let line = self
+                .rope
+                .char_to_line(range.start.min(self.rope.len_chars()));
+            let count = self.rope.len_lines();
+            cache.invalidate_from(line.saturating_sub(1), count);
+        }
+        true
+    }
+
+    fn replace_document_text(&mut self, new_text: &str) -> bool {
+        if self.read_only || self.rope == new_text {
+            return false;
+        }
+        self.begin_edit(EditKind::Other);
+        self.rope = Rope::from_str(new_text);
+        self.cursor = self.cursor.min(self.rope.len_chars());
+        self.anchor = self.anchor.map(|a| a.min(self.rope.len_chars()));
+        self.preferred_col = None;
+        self.select_mode = false;
+        self.last_edit = Some((EditKind::Other, Instant::now()));
+        self.follow_cursor = true;
+        if let Some(cache) = self.syntax.as_mut() {
+            cache.reset(self.rope.len_lines());
+        }
+        true
+    }
+
+    pub fn toggle_line_comment(&mut self, token: &str) -> bool {
+        if self.read_only || token.is_empty() {
+            return false;
+        }
+        let (start_line, end_line_excl) = self.selected_line_bounds();
+        let range = self.line_block_range(start_line, end_line_excl);
+        let block = self.rope.slice(range.clone()).to_string();
+        let has_trailing_newline = block.ends_with('\n');
+        let body = if has_trailing_newline {
+            &block[..block.len() - 1]
+        } else {
+            block.as_str()
+        };
+        let mut lines: Vec<String> = body.split('\n').map(str::to_string).collect();
+        let non_empty: Vec<&String> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
+        if non_empty.is_empty() {
+            return false;
+        }
+        let all_commented = non_empty.iter().all(|line| {
+            let trimmed = line.trim_start();
+            trimmed.strip_prefix(token).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')
+            })
+        });
+        for line in &mut lines {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            let rest = &line[indent_len..];
+            *line = if all_commented {
+                let after = rest.strip_prefix(token).unwrap_or(rest);
+                let after = after.strip_prefix(' ').unwrap_or(after);
+                format!("{indent}{after}")
+            } else {
+                format!("{indent}{token} {rest}")
+            };
+        }
+        let mut new_block = lines.join("\n");
+        if has_trailing_newline {
+            new_block.push('\n');
+        }
+        let relative_cursor = self.cursor.saturating_sub(range.start);
+        let new_cursor = range.start + relative_cursor.min(new_block.chars().count());
+        self.replace_range_edit(range, &new_block, new_cursor, None)
+    }
+
+    pub fn duplicate_line(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let (start_line, end_line_excl) = self.selected_line_bounds();
+        let range = self.line_block_range(start_line, end_line_excl);
+        let block = self.rope.slice(range.clone()).to_string();
+        if block.is_empty() {
+            return false;
+        }
+        let had_newline = block.ends_with('\n');
+        let new_block = if had_newline {
+            format!("{block}{block}")
+        } else {
+            format!("{block}\n{block}")
+        };
+        let added = block.chars().count() + usize::from(!had_newline);
+        let new_cursor = self.cursor + added;
+        self.replace_range_edit(range, &new_block, new_cursor, None)
+    }
+
+    pub fn move_lines(&mut self, up: bool) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let (start_line, end_line_excl) = self.selected_line_bounds();
+        let content_lines = self.content_line_count();
+        if up && start_line == 0 {
+            return false;
+        }
+        if !up && end_line_excl >= content_lines {
+            return false;
+        }
+        let (_, old_col) = self.cursor();
+        let text = self.rope.to_string();
+        let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+        let block: Vec<String> = lines.drain(start_line..end_line_excl).collect();
+        let insert_at = if up { start_line - 1 } else { start_line + 1 };
+        lines.splice(insert_at..insert_at, block);
+        let new_text = lines.join("\n");
+        let new_start = insert_at;
+        if !self.replace_document_text(&new_text) {
+            return false;
+        }
+        let target_line = new_start.min(self.len_lines().saturating_sub(1));
+        let target_col = old_col.min(self.line_content_len(target_line));
+        self.cursor = self.rope.line_to_char(target_line) + target_col;
+        self.anchor = None;
+        true
+    }
+
+    pub fn trim_trailing_whitespace(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let old = self.rope.to_string();
+        let mut new_text = String::with_capacity(old.len());
+        for part in old.split_inclusive('\n') {
+            if let Some(line) = part.strip_suffix('\n') {
+                new_text.push_str(line.trim_end_matches([' ', '\t']));
+                new_text.push('\n');
+            } else {
+                new_text.push_str(part.trim_end_matches([' ', '\t']));
+            }
+        }
+        self.replace_document_text(&new_text)
+    }
+
+    fn matching_bracket_pair(&self) -> Option<(usize, usize)> {
+        if self.rope.len_chars() == 0 {
+            return None;
+        }
+        let mut probe = Vec::with_capacity(2);
+        probe.push(self.cursor);
+        if self.cursor > 0 {
+            probe.push(self.cursor - 1);
+        }
+        for idx in probe {
+            if idx < self.rope.len_chars()
+                && let Some(pair) = self.match_bracket_at(idx)
+            {
+                return Some(pair);
+            }
+        }
+        None
+    }
+
+    fn match_bracket_at(&self, idx: usize) -> Option<(usize, usize)> {
+        let c = self.rope.char(idx);
+        let (open, close) = match c {
+            '(' => ('(', ')'),
+            ')' => ('(', ')'),
+            '[' => ('[', ']'),
+            ']' => ('[', ']'),
+            '{' => ('{', '}'),
+            '}' => ('{', '}'),
+            _ => return None,
+        };
+        let len = self.rope.len_chars();
+        let max_scan = 100_000usize;
+        if c == open {
+            let mut depth = 0usize;
+            let mut scanned = 0usize;
+            let mut i = idx;
+            while i < len && scanned < max_scan {
+                let ch = self.rope.char(i);
+                if ch == open {
+                    depth += 1;
+                } else if ch == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((idx, i));
+                    }
+                }
+                i += 1;
+                scanned += 1;
+            }
+        } else {
+            let mut depth = 0usize;
+            let mut scanned = 0usize;
+            let mut i = idx;
+            loop {
+                let ch = self.rope.char(i);
+                if ch == close {
+                    depth += 1;
+                } else if ch == open {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((i, idx));
+                    }
+                }
+                if i == 0 || scanned >= max_scan {
+                    break;
+                }
+                i -= 1;
+                scanned += 1;
+            }
+        }
+        None
     }
 
     // Editing
@@ -574,6 +930,9 @@ impl Editor {
     }
 
     fn insert_text(&mut self, text: &str, kind: EditKind) -> bool {
+        if self.read_only {
+            return false;
+        }
         if text.is_empty() && self.selection_range().is_none() {
             return false;
         }
@@ -615,6 +974,9 @@ impl Editor {
     }
 
     fn wrap_selection(&mut self, open: char, close: char) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(range) = self.selection_range() else {
             return false;
         };
@@ -688,6 +1050,9 @@ impl Editor {
     }
 
     fn backspace(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
@@ -728,6 +1093,9 @@ impl Editor {
     }
 
     fn delete_forward(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
@@ -754,6 +1122,9 @@ impl Editor {
     }
 
     fn delete_word_backward(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
@@ -785,6 +1156,9 @@ impl Editor {
     }
 
     fn delete_word_forward(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.select_mode = false;
         if self.selection_range().is_some() {
             self.begin_edit(EditKind::Delete);
@@ -1103,6 +1477,7 @@ impl Editor {
     }
 
     // Rendering
+    #[allow(clippy::too_many_arguments)]
     fn render_line(
         &self,
         line_idx: usize,
@@ -1111,6 +1486,7 @@ impl Editor {
         cursor_line: usize,
         cursor_col: usize,
         selection: Option<&Range<usize>>,
+        bracket_pair: Option<(usize, usize)>,
         syntax: &[(Range<usize>, Style)],
     ) -> Line<'static> {
         let is_cursor_line = line_idx == cursor_line;
@@ -1178,6 +1554,11 @@ impl Editor {
                 && range.contains(&char_idx)
             {
                 style = style.patch(*syntax_style);
+            }
+            if bracket_pair
+                .is_some_and(|(open, close)| absolute_idx == open || absolute_idx == close)
+            {
+                style = style.bg(BRACKET_BG);
             }
             if line_matches
                 .iter()
@@ -1313,8 +1694,8 @@ fn leading_indent(text: &str) -> String {
 }
 
 fn dedent(indent: &str) -> String {
-    if indent.ends_with('\t') {
-        indent[..indent.len() - 1].to_string()
+    if let Some(stripped) = indent.strip_suffix('\t') {
+        stripped.to_string()
     } else {
         let spaces = indent.chars().rev().take_while(|c| *c == ' ').count();
         let remove = spaces.min(TAB_LEN);

@@ -3,30 +3,36 @@ use base64::Engine as _;
 //Implementing the nucleo for file helper
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Nucleo};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::io::Write;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
+mod app;
+mod editor;
+mod git;
+mod state;
+mod storage;
+mod workspace;
+
 // main libraries for total engine
+use ratatui::DefaultTerminal;
+#[cfg(not(windows))]
+use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, MouseButton,
-    MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableMouseCapture, EnableMouseCapture, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
-use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
-use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
-use ratatui::{DefaultTerminal, Frame};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 //Ropy entering
-mod editor;
 use editor::Editor;
+use storage::{FileStamp, LineEnding, TextEncoding};
 
 // helpers of timer in status bar
 fn _current_clock_sort() -> String {
@@ -40,6 +46,24 @@ fn current_clock_long() -> String {
     let hour12 = if hour % 12 == 0 { 12 } else { hour % 12 };
     let suffix = if hour < 12 { "AM" } else { "PM" };
     format!("[{:02}:{:02} {}]", hour12, now.minute(), suffix)
+}
+
+fn format_session_time(secs: u64) -> String {
+    let Ok(dt) = OffsetDateTime::from_unix_timestamp(secs as i64) else {
+        return "unknown".to_string();
+    };
+    let offset = OffsetDateTime::now_local()
+        .map(|now| now.offset())
+        .unwrap_or_else(|_| dt.offset());
+    let dt = dt.to_offset(offset);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        dt.year(),
+        u8::from(dt.month()),
+        dt.day(),
+        dt.hour(),
+        dt.minute()
+    )
 }
 
 fn time_until_next_minute() -> Duration {
@@ -74,12 +98,12 @@ impl Status {
         };
     }
     fn expire(&mut self) -> bool {
-        if let Some(deadline) = self.deadline {
-            if Instant::now() >= deadline {
-                self.text.clear();
-                self.deadline = None;
-                return true;
-            }
+        if let Some(deadline) = self.deadline
+            && Instant::now() >= deadline
+        {
+            self.text.clear();
+            self.deadline = None;
+            return true;
         }
         false
     }
@@ -94,24 +118,38 @@ impl Status {
 }
 
 // New structure for clipboard & cursor event handle
-struct TerminalFeatures;
+struct TerminalFeatures {
+    keyboard_enhanced: bool,
+}
 
 impl TerminalFeatures {
     fn enable() -> io::Result<Self> {
+        // crossterm's Windows console backend never produces Event::Paste, so
+        // enabling bracketed paste there only makes terminals inject pasted text
+        // as a raw key stream; the input loop coalesces that stream instead.
+        #[cfg(not(windows))]
         execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+        #[cfg(windows)]
+        execute!(io::stdout(), EnableMouseCapture)?;
         // Ask Kitty-compatible terminals to distinguish Ctrl+\, Ctrl+Shift+\, and Ctrl+Shift+O.
-        let _ = execute!(
+        let keyboard_enhanced = execute!(
             io::stdout(),
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        );
-        Ok(Self)
+        )
+        .is_ok();
+        Ok(Self { keyboard_enhanced })
     }
 }
 
 impl Drop for TerminalFeatures {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+        if self.keyboard_enhanced {
+            let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+        }
+        #[cfg(not(windows))]
         let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+        #[cfg(windows)]
+        let _ = execute!(io::stdout(), DisableMouseCapture);
     }
 }
 
@@ -475,18 +513,6 @@ impl PaneLayout {
 }
 
 // Implementing the main logic for nucleo and the fzf like structure
-const FINDER_SKIP_DIRS: &[&str] = &[
-    ".git",
-    ".hg",
-    ".svn",
-    "target",
-    "node_modules",
-    ".venv",
-    "dist",
-    "build",
-    "__pycache__",
-];
-
 struct PickerItem {
     path: PathBuf,
     display: String,
@@ -503,6 +529,7 @@ struct FolderBrowser {
     query: String,
     entries: Vec<FolderEntry>,
     selected: usize,
+    show_hidden: bool,
 }
 
 fn user_home_dir() -> Option<PathBuf> {
@@ -599,8 +626,9 @@ fn parse_folder_query(query: &str, fallback_dir: &Path) -> (PathBuf, String) {
     (fallback_dir.to_path_buf(), expanded)
 }
 
-fn list_subfolders(dir: &Path, filter: &str) -> Vec<FolderEntry> {
-    let show_hidden = filter.starts_with('.')
+fn list_subfolders(dir: &Path, filter: &str, include_hidden: bool) -> Vec<FolderEntry> {
+    let show_hidden = include_hidden
+        || filter.starts_with('.')
         || dir
             .file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with('.'));
@@ -643,7 +671,7 @@ fn list_subfolders(dir: &Path, filter: &str) -> Vec<FolderEntry> {
         });
     }
 
-    children.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    children.sort_by_key(|a| a.label.to_lowercase());
     out.extend(children);
     out
 }
@@ -656,6 +684,7 @@ impl FolderBrowser {
             query: String::new(),
             entries: Vec::new(),
             selected: 0,
+            show_hidden: false,
         };
         browser.refresh();
         browser
@@ -668,10 +697,16 @@ impl FolderBrowser {
 
     fn refresh(&mut self) {
         let (dir, filter) = parse_folder_query(&self.query, &self.base_dir);
-        self.entries = list_subfolders(&dir, &filter);
+        self.entries = list_subfolders(&dir, &filter, self.show_hidden);
         if self.selected >= self.entries.len() {
             self.selected = self.entries.len().saturating_sub(1);
         }
+    }
+
+    fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        self.selected = 0;
+        self.refresh();
     }
 
     fn push_str(&mut self, text: &str) {
@@ -747,36 +782,35 @@ struct Picker {
     total: usize,
     running: bool,
     mode: PickerMode,
+    root: PathBuf,
+    show_hidden: bool,
+    file_scan_hidden: bool,
+    respect_gitignore: bool,
+    scanning: bool,
+    truncated: bool,
+    scan: Option<workspace::ScanHandle>,
 }
 
 impl Picker {
-    fn new(root: &Path) -> Self {
-        //'promix .folder' is an explicit opt-in to hidden entries.
-        let show_hidden = root
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-        let nucleo = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1);
-        let injector = nucleo.injector();
-        let mut files = scan_files(root, show_hidden);
-        files.sort();
-        let total = files.len();
-        for path in files {
-            let display = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            injector.push(PickerItem { path, display }, |item, columns| {
-                columns[0] = item.display.as_str().into();
-            });
-        }
+    fn new_with_options(root: &Path, show_hidden: bool, respect_gitignore: bool) -> Self {
         let mut picker = Self {
-            nucleo,
+            nucleo: Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1),
             query: String::new(),
             selected: 0,
-            total,
-            running: false,
+            total: 0,
+            running: true,
             mode: PickerMode::Files,
+            root: root.to_path_buf(),
+            show_hidden,
+            file_scan_hidden: show_hidden,
+            respect_gitignore,
+            scanning: true,
+            truncated: false,
+            scan: Some(workspace::spawn_scan(
+                root.to_path_buf(),
+                show_hidden,
+                respect_gitignore,
+            )),
         };
         picker.tick();
         picker
@@ -787,18 +821,119 @@ impl Picker {
     }
 
     fn toggle_mode(&mut self, current_root: &Path) {
-        self.mode = match self.mode {
-            PickerMode::Files => PickerMode::Folders(FolderBrowser::new(current_root)),
-            PickerMode::Folders(_) => PickerMode::Files,
-        };
+        if self.is_folder_mode() {
+            let hidden = match &self.mode {
+                PickerMode::Folders(fb) => fb.show_hidden,
+                PickerMode::Files => self.show_hidden,
+            };
+            self.mode = PickerMode::Files;
+            self.show_hidden = hidden;
+            // Hidden toggled while browsing folders must be applied to the
+            // file scan when returning; otherwise results keep the old filter.
+            if hidden != self.file_scan_hidden {
+                self.restart_scan();
+            }
+        } else {
+            let mut fb = FolderBrowser::new(current_root);
+            fb.show_hidden = self.show_hidden;
+            fb.refresh();
+            self.mode = PickerMode::Folders(fb);
+        }
+    }
+
+    fn restart_scan(&mut self) {
+        self.nucleo = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1);
+        self.selected = 0;
+        self.total = 0;
+        self.scanning = true;
+        self.truncated = false;
+        self.running = true;
+        self.file_scan_hidden = self.show_hidden;
+        self.scan = Some(workspace::spawn_scan(
+            self.root.clone(),
+            self.show_hidden,
+            self.respect_gitignore,
+        ));
+        if !self.query.is_empty() {
+            self.reparse(false);
+        }
+        self.tick();
+    }
+
+    fn reparse(&mut self, reset_selection: bool) {
+        self.nucleo.pattern.reparse(
+            0,
+            &self.query,
+            CaseMatching::Smart,
+            Normalization::Smart,
+            false,
+        );
+        if reset_selection {
+            self.selected = 0;
+        }
+    }
+
+    fn poll_scan(&mut self) -> bool {
+        let mut batches: Vec<Vec<PathBuf>> = Vec::new();
+        let mut done = false;
+        let mut done_truncated = false;
+        let mut disconnected = false;
+        if let Some(scan) = self.scan.as_ref() {
+            loop {
+                match scan.rx.try_recv() {
+                    Ok(workspace::ScanMessage::Batch(batch)) => batches.push(batch),
+                    Ok(workspace::ScanMessage::Done { truncated, .. }) => {
+                        done_truncated |= truncated;
+                        done = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if batches.is_empty() && !done && !disconnected {
+            return false;
+        }
+        if done_truncated {
+            self.truncated = true;
+        }
+        if done || disconnected {
+            self.scan = None;
+            self.scanning = false;
+        }
+        let root = self.root.clone();
+        let mut pushed = false;
+        let injector = self.nucleo.injector();
+        for batch in batches {
+            for path in batch {
+                self.total += 1;
+                let display = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                injector.push(PickerItem { path, display }, |item, columns| {
+                    columns[0] = item.display.as_str().into();
+                });
+                pushed = true;
+            }
+        }
+        if pushed && !self.query.is_empty() {
+            self.reparse(false);
+        }
+        true
     }
 
     fn tick(&mut self) -> bool {
+        let mut changed = self.poll_scan();
         if self.is_folder_mode() {
-            return false;
+            return changed;
         }
         let status = self.nucleo.tick(10);
-        let mut changed = status.changed;
+        changed |= status.changed;
         let matched = self.matched() as usize;
         if matched == 0 {
             if self.selected != 0 {
@@ -809,7 +944,7 @@ impl Picker {
             self.selected = matched - 1;
             changed = true;
         }
-        self.running = status.running;
+        self.running = status.running || self.scanning;
         changed
     }
 
@@ -818,14 +953,7 @@ impl Picker {
     }
 
     fn refresh(&mut self) {
-        self.nucleo.pattern.reparse(
-            0,
-            &self.query,
-            CaseMatching::Smart,
-            Normalization::Smart,
-            false,
-        );
-        self.selected = 0;
+        self.reparse(true);
         self.tick();
     }
 
@@ -928,11 +1056,37 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent, current_root: &Path) ->
         return PickerAction::Stay;
     }
 
+    if alt && matches!(key.code, KeyCode::Char('h') | KeyCode::Char('H')) {
+        if picker.is_folder_mode() {
+            let hidden = if let PickerMode::Folders(fb) = &mut picker.mode {
+                fb.toggle_hidden();
+                Some(fb.show_hidden)
+            } else {
+                None
+            };
+            if let Some(hidden) = hidden {
+                picker.show_hidden = hidden;
+            }
+        } else {
+            picker.show_hidden = !picker.show_hidden;
+            picker.restart_scan();
+        }
+        return PickerAction::Stay;
+    }
+    if alt
+        && !picker.is_folder_mode()
+        && matches!(key.code, KeyCode::Char('i') | KeyCode::Char('I'))
+    {
+        picker.respect_gitignore = !picker.respect_gitignore;
+        picker.restart_scan();
+        return PickerAction::Stay;
+    }
+
     if let PickerMode::Folders(fb) = &mut picker.mode {
         return match key.code {
             KeyCode::Esc => PickerAction::Close,
-            KeyCode::Char('o') if ctrl => PickerAction::Close,
-            KeyCode::Char('u') if ctrl => {
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'o') => PickerAction::Close,
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'u') => {
                 fb.clear_query();
                 PickerAction::Stay
             }
@@ -944,11 +1098,11 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent, current_root: &Path) ->
                 fb.move_selection(1);
                 PickerAction::Stay
             }
-            KeyCode::Char('p') if ctrl => {
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'p') => {
                 fb.move_selection(-1);
                 PickerAction::Stay
             }
-            KeyCode::Char('n') if ctrl => {
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'n') => {
                 fb.move_selection(1);
                 PickerAction::Stay
             }
@@ -1037,16 +1191,16 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent, current_root: &Path) ->
             picker.pop_char();
             PickerAction::Stay
         }
-        KeyCode::Char('o') if ctrl => PickerAction::Close,
-        KeyCode::Char('u') if ctrl => {
+        KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'o') => PickerAction::Close,
+        KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'u') => {
             picker.clear_query();
             PickerAction::Stay
         }
-        KeyCode::Char('n') if ctrl => {
+        KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'n') => {
             picker.move_selection(1);
             PickerAction::Stay
         }
-        KeyCode::Char('p') if ctrl => {
+        KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'p') => {
             picker.move_selection(-1);
             PickerAction::Stay
         }
@@ -1056,40 +1210,6 @@ fn handle_picker_key(picker: &mut Picker, key: KeyEvent, current_root: &Path) ->
         }
         _ => PickerAction::Stay,
     }
-}
-
-// scan the child folder for files...
-// hidden files and folder are now fixed
-fn scan_files(root: &Path, show_hidden: bool) -> Vec<PathBuf> {
-    fn rec(dir: &Path, out: &mut Vec<PathBuf>, show_hidden: bool) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !show_hidden && name.starts_with('.') {
-                continue;
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_dir() {
-                //let name = entry.file_name();
-                //let name = name.to_string_lossy();
-                if FINDER_SKIP_DIRS.iter().any(|skip| *skip == name.as_ref()) {
-                    continue;
-                }
-                rec(&path, out, show_hidden);
-            } else if file_type.is_file() {
-                out.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    rec(root, &mut files, show_hidden);
-    files
 }
 
 fn auto_features_for(path: &Path) -> bool {
@@ -1121,15 +1241,50 @@ fn auto_features_for(path: &Path) -> bool {
     )
 }
 
-fn load_into_editor(path: &Path, editor: &mut Editor) -> Result<String, String> {
-    let text =
-        fs::read_to_string(path).map_err(|e| format!("[CAN'T OPEN][➤ {}: {e}", path.display()))?;
-    *editor = Editor::new(&text);
+fn configure_editor_for_path(editor: &mut Editor, path: &Path) {
     let auto = auto_features_for(path);
     editor.set_auto_pairs(auto);
     editor.set_auto_indent(auto);
     editor.set_syntax(path);
-    Ok(format!("[OPENED][➤ {}", path.display()))
+}
+
+fn is_file_read_only(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(false)
+}
+
+fn load_tab(path: &Path) -> Result<Tab, String> {
+    let loaded =
+        storage::load(path).map_err(|e| format!("[CAN'T OPEN][➤ {}: {e}]", status_path(path)))?;
+    let mut editor = Editor::new(&loaded.text);
+    configure_editor_for_path(&mut editor, path);
+    editor.set_read_only(is_file_read_only(path));
+    Ok(Tab {
+        editor,
+        path: Some(path.to_path_buf()),
+        dirty: false,
+        encoding: loaded.encoding,
+        line_ending: loaded.line_ending,
+        disk_stamp: storage::file_stamp(path),
+        new_file: false,
+    })
+}
+
+fn empty_tab(path: Option<PathBuf>, new_file: bool) -> Tab {
+    let mut editor = Editor::new("");
+    if let Some(ref p) = path {
+        configure_editor_for_path(&mut editor, p);
+    }
+    Tab {
+        editor,
+        path,
+        dirty: false,
+        encoding: TextEncoding::Utf8,
+        line_ending: LineEnding::Lf,
+        disk_stamp: None,
+        new_file,
+    }
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -1170,27 +1325,93 @@ fn shorten_path(path: &Path, max_chars: usize) -> String {
     format!("…{}", chars[start..].iter().collect::<String>())
 }
 
+/// Compact path used inside single-line status messages so the important
+/// suffix (error reason, save state, etc.) stays visible on narrow terminals.
+fn status_path(path: &Path) -> String {
+    shorten_path(path, 24)
+}
+
 struct Tab {
     editor: Editor,
     path: Option<PathBuf>,
     dirty: bool,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+    disk_stamp: Option<FileStamp>,
+    new_file: bool,
 }
 
 impl Tab {
-    fn new(editor: Editor, path: Option<PathBuf>) -> Self {
-        Self {
-            editor,
-            path,
-            dirty: false,
-        }
-    }
-
     fn title(&self) -> String {
         self.path
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "[No name]".to_string())
+    }
+
+    fn save(&mut self, options: storage::SaveOptions) -> Result<String, String> {
+        if self.editor.is_read_only() {
+            return Err("[READ ONLY][➤ Disable read-only before saving]".to_string());
+        }
+        let Some(path) = self.path.clone() else {
+            return Err("[USAGE][➤ promix <new/path of that file>".to_string());
+        };
+        if self.disk_changed() {
+            return Err(format!(
+                "[DISK][➤ {} changed on disk (reload or keep local first)]",
+                status_path(&path)
+            ));
+        }
+        let mut opts = options;
+        if self.new_file {
+            opts.create_parents = true;
+        }
+        let stamp = storage::save(
+            &path,
+            &self.editor.text(),
+            self.encoding,
+            self.line_ending,
+            opts,
+        )
+        .map_err(|e| format!("[PROMIX][➤ Save Failed: {e}]"))?;
+        self.disk_stamp = Some(stamp);
+        self.new_file = false;
+        self.dirty = false;
+        Ok(format!("[PROMIX][➤ Saved {}]", status_path(&path)))
+    }
+
+    fn reload(&mut self) -> Result<String, String> {
+        let Some(path) = self.path.clone() else {
+            return Err("[RELOAD][➤ Tab has no file]".to_string());
+        };
+        let loaded = storage::load(&path)
+            .map_err(|e| format!("[CAN'T OPEN][➤ {}: {e}", status_path(&path)))?;
+        let cursor = self.editor.cursor_index();
+        let mut editor = Editor::new(&loaded.text);
+        configure_editor_for_path(&mut editor, &path);
+        editor.set_read_only(is_file_read_only(&path));
+        editor.set_cursor_index(cursor);
+        self.editor = editor;
+        self.encoding = loaded.encoding;
+        self.line_ending = loaded.line_ending;
+        self.disk_stamp = storage::file_stamp(&path);
+        self.dirty = false;
+        self.new_file = false;
+        Ok(format!("[RELOADED][➤ {}]", status_path(&path)))
+    }
+
+    fn disk_changed(&self) -> bool {
+        let Some(path) = self.path.as_ref() else {
+            return false;
+        };
+        let current = storage::file_stamp(path);
+        match (&self.disk_stamp, current) {
+            (Some(old), Some(new)) => old != &new,
+            (Some(_), None) => true,
+            (None, Some(_)) => true,
+            (None, None) => false,
+        }
     }
 }
 
@@ -1203,7 +1424,7 @@ fn tab_index_for_path(tabs: &[Tab], path: &Path) -> Option<usize> {
 }
 
 /// Opens a file in the active tab if it is still the empty startup buffer,
-/// otherwise opens it in a new tab.
+/// otherwise opens it in a new tab. Failed loads never bind the path.
 fn open_path_in_tabs(
     tabs: &mut Vec<Tab>,
     active: &mut usize,
@@ -1211,25 +1432,35 @@ fn open_path_in_tabs(
 ) -> Result<String, String> {
     if let Some(index) = tab_index_for_path(tabs, &path) {
         *active = index;
-        return Ok(format!("[TAB][➤ {}]", path.display()));
+        return Ok(format!("[TAB][➤ {}]", status_path(&path)));
     }
 
+    let loaded = load_tab(&path)?;
+    let message = format!("[OPENED][➤ {}", status_path(&path));
     if tabs[*active].path.is_none() && !tabs[*active].dirty {
-        let message = load_into_editor(&path, &mut tabs[*active].editor)?;
-        tabs[*active].path = Some(path);
+        tabs[*active] = loaded;
         return Ok(message);
     }
-
-    let mut editor = Editor::new("");
-    let message = load_into_editor(&path, &mut editor)?;
-    tabs.push(Tab::new(editor, Some(path)));
+    tabs.push(loaded);
     *active = tabs.len() - 1;
     Ok(message)
 }
 
 /// Saves every dirty named tab. Returns the indices of dirty tabs that have
 /// no file name yet.
-fn save_dirty_named_tabs(tabs: &mut [Tab]) -> Result<Vec<usize>, String> {
+fn save_dirty_named_tabs(
+    tabs: &mut [Tab],
+    options: storage::SaveOptions,
+) -> Result<Vec<usize>, String> {
+    for tab in tabs.iter() {
+        if tab.dirty && tab.path.is_some() && tab.disk_changed() {
+            let path = tab.path.as_deref().expect("path checked above");
+            return Err(format!(
+                "[DISK][➤ {} changed on disk (reload or keep local first)]",
+                status_path(path)
+            ));
+        }
+    }
     let mut unnamed = Vec::new();
     for (index, tab) in tabs.iter_mut().enumerate() {
         if !tab.dirty {
@@ -1239,38 +1470,104 @@ fn save_dirty_named_tabs(tabs: &mut [Tab]) -> Result<Vec<usize>, String> {
             unnamed.push(index);
             continue;
         }
-        save(&tab.path, &tab.editor)?;
-        tab.dirty = false;
+        tab.save(options)?;
     }
     Ok(unnamed)
 }
 
-/// Creates a file and opens it in the active startup buffer or in a new tab.
+/// Creates a new tab for a workspace file without touching the disk. The file
+/// (and any missing parent directories) are created only when it is saved.
 fn create_file_in_tabs(
     root: &Path,
     tabs: &mut Vec<Tab>,
     active: &mut usize,
     input: &str,
 ) -> Result<String, String> {
-    let target = create_new_file(root, input)?;
+    let target = workspace::resolve_workspace_path(root, input)?;
+    if target.is_dir() {
+        return Err(format!("{} is a directory", status_path(&target)));
+    }
+    if target.exists() {
+        return Err(format!(
+            "{} already exists — open it with Ctrl+O",
+            status_path(&target)
+        ));
+    }
 
-    if let Some(index) = tab_index_for_path(tabs, &target) {
+    if let Some(index) = tabs.iter().position(|tab| {
+        tab.path
+            .as_deref()
+            .is_some_and(|open| same_file(open, &target))
+    }) {
         *active = index;
-        return Ok(format!("[NEW FILE][➤ {}]", target.display()));
+        return Ok(format!("[NEW FILE][➤ {}]", status_path(&target)));
     }
 
+    let tab = empty_tab(Some(target.clone()), true);
     if tabs[*active].path.is_none() && !tabs[*active].dirty {
-        load_into_editor(&target, &mut tabs[*active].editor)?;
-        tabs[*active].path = Some(target.clone());
-        tabs[*active].dirty = false;
-        return Ok(format!("[NEW FILE][➤ {}]", target.display()));
+        tabs[*active] = tab;
+    } else {
+        tabs.push(tab);
+        *active = tabs.len() - 1;
     }
+    Ok(format!(
+        "[NEW FILE][➤ {} (created on first save)]",
+        status_path(&target)
+    ))
+}
 
-    let mut editor = Editor::new("");
-    load_into_editor(&target, &mut editor)?;
-    tabs.push(Tab::new(editor, Some(target.clone())));
-    *active = tabs.len() - 1;
-    Ok(format!("[NEW FILE][➤ {}]", target.display()))
+fn normalize_path_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() && !out.has_root() {
+                    out.push("..");
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+/// Turn a CLI path into an absolute path, resolving symlinks for existing
+/// ancestors while still supporting paths that do not exist yet.
+fn absolutize_cli_path(path: &Path, cwd: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    let normalized = normalize_path_lexically(&joined);
+    if let Ok(canonical) = fs::canonicalize(&normalized) {
+        return canonical;
+    }
+    let mut suffix: Vec<OsString> = Vec::new();
+    let mut cursor = normalized.clone();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(&cursor) {
+            let mut resolved = canonical;
+            for part in suffix.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        let Some(name) = cursor.file_name().map(OsString::from) else {
+            return normalized;
+        };
+        let Some(parent) = cursor.parent() else {
+            return normalized;
+        };
+        if parent == cursor {
+            return normalized;
+        }
+        suffix.push(name);
+        cursor = parent.to_path_buf();
+    }
 }
 
 // main starting is here
@@ -1290,13 +1587,10 @@ fn main() -> color_eyre::Result<()> {
     //.folder and .file handler
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (root, file, open_picker) = match arg {
-        //let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        //let (root, file, open_picker) = match std::env::args().nth(1) {
         // Promix . picker
         None => (cwd, None, true),
-        Some(arg) if arg == "." => (cwd, None, true),
         Some(arg) => {
-            let path = PathBuf::from(arg);
+            let path = absolutize_cli_path(Path::new(&arg), &cwd);
             if path.is_dir() {
                 (path, None, true)
             } else {
@@ -1304,14 +1598,13 @@ fn main() -> color_eyre::Result<()> {
                     .parent()
                     .filter(|parent| !parent.as_os_str().is_empty())
                     .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("."));
+                    .unwrap_or_else(|| cwd.clone());
                 (root, Some(path), false)
             }
         }
     };
 
     let root = fs::canonicalize(&root).unwrap_or(root);
-    //let path = std::env::args().nth(1).map(PathBuf::from);
     ratatui::run(|terminal| promixengine(terminal, root, file, open_picker))?;
     Ok(())
 }
@@ -1407,14 +1700,24 @@ enum FindField {
     Replace,
 }
 
+const FIND_DEBOUNCE: Duration = Duration::from_millis(120);
+const MAX_FIND_MATCHES: usize = 20_000;
+const MAX_FIND_SCAN_CHARS: usize = 4_000_000;
+
 struct FindState {
     global: bool,
     exact: bool,
+    regex_mode: bool,
+    whole_word: bool,
     field: FindField,
     query: String,
     replacement: String,
     matches: Vec<Range<usize>>,
     index: Option<usize>,
+    pending_refresh: bool,
+    last_input: Instant,
+    truncated: bool,
+    error: Option<String>,
 }
 
 impl FindState {
@@ -1422,21 +1725,34 @@ impl FindState {
         Self {
             global,
             exact,
+            regex_mode: false,
+            whole_word: false,
             field: FindField::Query,
             query: String::new(),
             replacement: String::new(),
             matches: Vec::new(),
             index: None,
+            pending_refresh: false,
+            last_input: Instant::now(),
+            truncated: false,
+            error: None,
         }
     }
 
-    fn title(&self) -> &'static str {
-        match (self.global, self.exact) {
-            (true, true) => "GLOBAL-EXACT",
-            (true, false) => "GLOBAL",
-            (false, true) => "EXACT",
-            (false, false) => "FIND",
+    fn title(&self) -> String {
+        let mut title = match (self.global, self.exact) {
+            (true, true) => "GLOBAL-EXACT".to_string(),
+            (true, false) => "GLOBAL".to_string(),
+            (false, true) => "EXACT".to_string(),
+            (false, false) => "FIND".to_string(),
+        };
+        if self.regex_mode {
+            title.push_str(".*");
         }
+        if self.whole_word {
+            title.push_str("\\b");
+        }
+        title
     }
 
     fn active_text_mut(&mut self) -> &mut String {
@@ -1445,45 +1761,94 @@ impl FindState {
             FindField::Replace => &mut self.replacement,
         }
     }
+
+    fn flag_summary(&self) -> String {
+        let mut flags = vec![if self.exact { "Aa" } else { "aa" }];
+        if self.regex_mode {
+            flags.push(".*");
+        }
+        if self.whole_word {
+            flags.push("W");
+        }
+        flags.join(" ")
+    }
 }
 
 /// Rope char indices of every non-overlapping match.
-fn find_all(editor: &Editor, query: &str, exact: bool) -> Vec<Range<usize>> {
+fn find_all(
+    editor: &Editor,
+    query: &str,
+    exact: bool,
+    regex_mode: bool,
+    whole_word: bool,
+) -> Result<(Vec<Range<usize>>, bool), String> {
+    let re = workspace::build_search_regex(query, exact, regex_mode, whole_word)?;
+    let Some(re) = re else {
+        return Ok((Vec::new(), false));
+    };
     let mut found = Vec::new();
-    if query.is_empty() {
-        return found;
-    }
-
-    let pattern = if exact {
-        regex::escape(query)
-    } else {
-        format!("(?i){}", regex::escape(query))
-    };
-    let Ok(re) = regex::Regex::new(&pattern) else {
-        return found;
-    };
-
+    let mut truncated = false;
+    let mut scanned_chars = 0usize;
     let rope = editor.rope();
     for row in 0..rope.len_lines() {
+        if scanned_chars >= MAX_FIND_SCAN_CHARS || found.len() >= MAX_FIND_MATCHES {
+            truncated = true;
+            break;
+        }
         let line = rope.line(row).to_string();
         let line = line.trim_end_matches(['\n', '\r']);
+        scanned_chars += line.chars().count() + 1;
         let line_start = rope.line_to_char(row);
-
+        let mut byte_pos = 0usize;
+        let mut char_pos = 0usize;
         for m in re.find_iter(line) {
-            let start = line_start + line[..m.start()].chars().count();
-            let end = line_start + line[..m.end()].chars().count();
+            if m.start() == m.end() {
+                continue;
+            }
+            char_pos += line[byte_pos..m.start()].chars().count();
+            let start = line_start + char_pos;
+            let len = m.as_str().chars().count();
+            let end = start + len;
             found.push(start..end);
+            char_pos += len;
+            byte_pos = m.end();
+            if found.len() >= MAX_FIND_MATCHES {
+                truncated = true;
+                break;
+            }
         }
     }
-
-    found
+    Ok((found, truncated))
 }
 
 fn refresh_find(editor: &mut Editor, find: &mut FindState) {
-    find.matches = find_all(editor, &find.query, find.exact);
+    find.pending_refresh = false;
+    find.error = None;
+    match find_all(
+        editor,
+        &find.query,
+        find.exact,
+        find.regex_mode,
+        find.whole_word,
+    ) {
+        Ok((matches, truncated)) => {
+            find.matches = matches;
+            find.truncated = truncated;
+        }
+        Err(err) => {
+            find.matches.clear();
+            find.truncated = false;
+            find.error = Some(err);
+        }
+    }
     find.index = None;
     editor.set_search_matches(find.matches.clone());
     editor.cancel_selection();
+}
+
+fn schedule_find_refresh(find: &mut FindState) {
+    find.pending_refresh = true;
+    find.last_input = Instant::now();
 }
 
 fn move_to_match(editor: &mut Editor, m: &Range<usize>) {
@@ -1515,1463 +1880,713 @@ fn current_match(editor: &Editor, find: &FindState) -> Option<usize> {
     {
         return Some(index);
     }
-    first_match_at_or_after(editor, find, false)
+    first_match_at_or_after(editor, find, true)
 }
 
-// text editing engine of promix
-fn promixengine(
-    terminal: &mut DefaultTerminal,
-    mut root: PathBuf,
-    file: Option<PathBuf>,
-    open_picker: bool,
-) -> std::io::Result<()> {
-    let _terminal_features = TerminalFeatures::enable()?;
-    let path = file;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterSave {
+    None,
+    Quit,
+    CloseTab(usize),
+    SaveAll,
+}
 
-    // File path handler
-    let (text, status) = match &path {
-        Some(p) => match fs::read_to_string(p) {
-            Ok(text) => (text, format!("[OPENED][➤  {}", p.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (String::new(), format!("[➤] {}", p.display())) // Showing new file name 
-            }
-            Err(e) => (
-                String::new(),
-                format!("[CAN'T OPEN][➤ {}: {e}", p.display()),
-            ),
-        },
-        None => (
-            String::new(),
-            "[PICKER][➤ Type to filter, Alt+O / Ctrl+D for folders]".to_string(),
-        ),
-    };
-    let mut status = Status::new(status);
+struct OverwritePrompt {
+    tab: usize,
+    path: PathBuf,
+    save_as: bool,
+}
 
-    let mut editor = Editor::new(&text);
-    let auto_pair_file = path.as_deref().map(auto_features_for).unwrap_or(false);
-    editor.set_auto_pairs(auto_pair_file);
-    editor.set_auto_indent(auto_pair_file);
-    if let Some(open_path) = path.as_deref() {
-        editor.set_syntax(open_path);
+struct ClosePrompt {
+    tab: usize,
+}
+
+struct ReloadPrompt {
+    tab: usize,
+}
+
+struct ExternalPrompt {
+    tab: usize,
+    path: PathBuf,
+    dirty: bool,
+}
+
+struct ClosedTab {
+    path: Option<PathBuf>,
+    title: String,
+    text: String,
+    dirty: bool,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+}
+
+fn snapshot_closed_tab(tab: Tab) -> ClosedTab {
+    ClosedTab {
+        title: tab.title(),
+        path: tab.path,
+        text: tab.editor.text(),
+        dirty: tab.dirty,
+        encoding: tab.encoding,
+        line_ending: tab.line_ending,
     }
-    let mut tabs = vec![Tab::new(editor, path)];
-    let mut layout = PaneLayout::new();
-    let mut picker = open_picker.then(|| Picker::new(&root));
+}
 
-    let mut confirm_quit = false;
-    let mut show_help = false;
-    let mut jump_input: Option<String> = None;
-    let mut new_file_input: Option<String> = None;
-    let mut save_as = false;
-    let mut quit_after_save = false;
-    let mut find: Option<FindState> = None;
-    let mut clipboard = AppClipboard::new();
+fn close_tab_at(
+    tabs: &mut Vec<Tab>,
+    layout: &mut PaneLayout,
+    index: usize,
+    closed_tabs: &mut Vec<ClosedTab>,
+) -> Option<String> {
+    if tabs.len() <= 1 || index >= tabs.len() {
+        return None;
+    }
+    let tab = tabs.remove(index);
+    let title = tab.title();
+    closed_tabs.push(snapshot_closed_tab(tab));
+    if closed_tabs.len() > 20 {
+        closed_tabs.remove(0);
+    }
+    layout.after_tab_removed(index, tabs.len());
+    Some(format!("[TAB][➤ closed {title}]"))
+}
 
-    let mut last_clock = current_clock_long();
-    let mut needs_redraw = true;
+struct ProjectSearchState {
+    field: FindField,
+    query: String,
+    replacement: String,
+    exact_case: bool,
+    regex_mode: bool,
+    whole_word: bool,
+    results: Vec<workspace::ProjectMatch>,
+    selected: usize,
+    scanning: bool,
+    searched: bool,
+    dirty_query: bool,
+    truncated: bool,
+    error: Option<String>,
+    confirm_replace: bool,
+    handle: Option<workspace::ProjectSearchHandle>,
+}
 
-    loop {
-        //status.expire();
-        //if let Some(picker) = picker.as_mut() {
-        //    picker.tick();
-        //}
-        if status.expire() {
-            needs_redraw = true;
+impl ProjectSearchState {
+    fn new() -> Self {
+        Self {
+            field: FindField::Query,
+            query: String::new(),
+            replacement: String::new(),
+            exact_case: false,
+            regex_mode: false,
+            whole_word: false,
+            results: Vec::new(),
+            selected: 0,
+            scanning: false,
+            searched: false,
+            dirty_query: false,
+            truncated: false,
+            error: None,
+            confirm_replace: false,
+            handle: None,
         }
-        if let Some(picker) = picker.as_mut()
-            && picker.tick()
-        {
-            needs_redraw = true;
-        }
-        let clock = current_clock_long();
-        if clock != last_clock {
-            last_clock = clock;
-            needs_redraw = true;
-        }
+    }
 
-        if needs_redraw {
-            let active = layout.active_tab();
-            let tabs_info: Vec<(String, bool, bool)> = tabs
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| (tab.title(), index == active, tab.dirty))
-                .collect();
-            terminal.draw(|frame| {
-                render(
-                    frame,
-                    &mut tabs,
-                    &mut layout,
-                    &tabs_info,
-                    status.as_str(),
-                    confirm_quit,
-                    show_help,
-                    jump_input.as_deref(),
-                    new_file_input.as_deref(),
-                    save_as,
-                    find.as_ref(),
-                    picker.as_ref(),
-                )
-            })?;
-            needs_redraw = false;
+    fn active_text_mut(&mut self) -> &mut String {
+        match self.field {
+            FindField::Query => &mut self.query,
+            FindField::Replace => &mut self.replacement,
         }
+    }
 
-        let mut timeout = status.poll_timeout().min(time_until_next_minute());
-        if picker.as_ref().is_some_and(|picker| picker.running) {
-            timeout = timeout.min(Duration::from_millis(50));
+    fn start(&mut self, root: &Path, show_hidden: bool, respect_gitignore: bool) {
+        self.handle = None;
+        self.results.clear();
+        self.selected = 0;
+        self.scanning = true;
+        self.searched = true;
+        self.dirty_query = false;
+        self.truncated = false;
+        self.error = None;
+        self.confirm_replace = false;
+        self.handle = Some(workspace::spawn_project_search(
+            workspace::ProjectSearchRequest {
+                root: root.to_path_buf(),
+                query: self.query.clone(),
+                exact_case: self.exact_case,
+                regex_mode: self.regex_mode,
+                whole_word: self.whole_word,
+                show_hidden,
+                respect_gitignore,
+            },
+        ));
+    }
+
+    fn poll(&mut self) -> bool {
+        let mut batches = Vec::new();
+        let mut done = None;
+        if let Some(handle) = self.handle.as_ref() {
+            loop {
+                match handle.rx.try_recv() {
+                    Ok(workspace::ProjectSearchMessage::Batch(batch)) => batches.push(batch),
+                    Ok(workspace::ProjectSearchMessage::Done {
+                        files_scanned,
+                        matches,
+                        truncated,
+                        canceled,
+                        error,
+                    }) => {
+                        done = Some((files_scanned, matches, truncated, canceled, error));
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        if done.is_none() {
+                            done = Some((0, 0, false, false, None));
+                        }
+                        break;
+                    }
+                }
+            }
         }
-        if !event::poll(timeout)? {
+        if batches.is_empty() && done.is_none() {
+            return false;
+        }
+        for batch in batches {
+            self.results.extend(batch);
+        }
+        if let Some((_files, _matches, truncated, _canceled, error)) = done {
+            self.scanning = false;
+            self.handle = None;
+            self.truncated |= truncated;
+            if let Some(err) = error {
+                self.error = Some(err);
+            }
+        }
+        if self.selected >= self.results.len() {
+            self.selected = self.results.len().saturating_sub(1);
+        }
+        true
+    }
+
+    fn flag_summary(&self) -> String {
+        let mut flags = vec![if self.exact_case { "Aa" } else { "aa" }];
+        if self.regex_mode {
+            flags.push(".*");
+        }
+        if self.whole_word {
+            flags.push("W");
+        }
+        flags.join(" ")
+    }
+}
+
+fn project_replace_all(
+    state: &mut ProjectSearchState,
+    options: storage::SaveOptions,
+) -> Result<String, String> {
+    let re = workspace::build_search_regex(
+        &state.query,
+        state.exact_case,
+        state.regex_mode,
+        state.whole_word,
+    )?
+    .ok_or_else(|| "query is empty".to_string())?;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for result in &state.results {
+        if !paths.contains(&result.path) {
+            paths.push(result.path.clone());
+        }
+    }
+    let mut changed_files = 0usize;
+    let mut total_replacements = 0usize;
+    let mut errors = Vec::new();
+    for path in paths {
+        let loaded = match storage::load(&path) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                errors.push(format!("{}: {err}", status_path(&path)));
+                continue;
+            }
+        };
+        // Searches are line-based, so replace line-by-line as well. This keeps
+        // `^` / `$` behaving the same way during replacement as in the result
+        // list and never touches lines the search did not report.
+        let mut replaced = String::with_capacity(loaded.text.len());
+        let mut count = 0usize;
+        for segment in loaded.text.split_inclusive('\n') {
+            let (line, ending) = match segment.strip_suffix('\n') {
+                Some(line) => (line, "\n"),
+                None => (segment, ""),
+            };
+            let line_matches = re.find_iter(line).count();
+            if line_matches == 0 {
+                replaced.push_str(segment);
+                continue;
+            }
+            count += line_matches;
+            if state.regex_mode {
+                replaced.push_str(&re.replace_all(line, state.replacement.as_str()));
+            } else {
+                replaced.push_str(&re.replace_all(line, regex::NoExpand(&state.replacement)));
+            }
+            replaced.push_str(ending);
+        }
+        if count == 0 || replaced == loaded.text {
             continue;
         }
-        needs_redraw = true;
+        match storage::save(
+            &path,
+            &replaced,
+            loaded.encoding,
+            loaded.line_ending,
+            options,
+        ) {
+            Ok(_) => {
+                changed_files += 1;
+                total_replacements += count;
+            }
+            Err(err) => errors.push(format!("{}: {err}", status_path(&path))),
+        }
+    }
+    if errors.is_empty() {
+        Ok(format!(
+            "[PROJECT][➤ Replaced {total_replacements} occurrence(s) in {changed_files} file(s)]"
+        ))
+    } else {
+        Ok(format!(
+            "[PROJECT][➤ Replaced {total_replacements} in {changed_files}; {} error(s): {}]",
+            errors.len(),
+            errors.first().cloned().unwrap_or_default()
+        ))
+    }
+}
 
-        match event::read()? {
-            Event::Key(key) => {
-                if key.kind != KeyEventKind::Press {
+#[derive(Clone, Debug)]
+enum PaletteAction {
+    NewFile,
+    OpenPicker,
+    Save,
+    SaveAs,
+    SaveAll,
+    Reload,
+    ToggleReadOnly,
+    CycleEncoding,
+    CycleLineEnding,
+    TogglePreservePermissions,
+    ToggleBackups,
+    RestoreBackup,
+    TrimWhitespace,
+    ToggleComment,
+    DuplicateLine,
+    MoveLineUp,
+    MoveLineDown,
+    ReopenClosedTab,
+    OpenRecent(PathBuf),
+    ProjectSearch,
+    GitStatus,
+    GitDiff,
+    GitStage,
+    GitUnstage,
+    GitCommit,
+    GitStageAll,
+    GitUnstageAll,
+    GitBranches,
+    GitHistory,
+    GitDiscard,
+    SaveSession,
+    ListSessions,
+    ClearSession,
+    ShowHelp,
+    Quit,
+}
+
+impl PaletteAction {
+    fn requires_git(&self) -> bool {
+        matches!(
+            self,
+            PaletteAction::GitStatus
+                | PaletteAction::GitDiff
+                | PaletteAction::GitStage
+                | PaletteAction::GitUnstage
+                | PaletteAction::GitCommit
+                | PaletteAction::GitStageAll
+                | PaletteAction::GitUnstageAll
+                | PaletteAction::GitBranches
+                | PaletteAction::GitHistory
+                | PaletteAction::GitDiscard
+        )
+    }
+}
+
+struct PaletteCommand {
+    icon: &'static str,
+    label: String,
+    action: PaletteAction,
+}
+
+struct CommandPalette {
+    query: String,
+    selected: usize,
+    commands: Vec<PaletteCommand>,
+}
+
+impl CommandPalette {
+    fn new(commands: Vec<PaletteCommand>) -> Self {
+        Self {
+            query: String::new(),
+            selected: 0,
+            commands,
+        }
+    }
+
+    fn filtered_indices(&self) -> Vec<usize> {
+        let needle = self.query.to_lowercase();
+        if needle.is_empty() {
+            return (0..self.commands.len()).collect();
+        }
+        self.commands
+            .iter()
+            .enumerate()
+            .filter(|(_, cmd)| cmd.label.to_lowercase().contains(&needle))
+            .map(|(idx, _)| idx)
+            .collect()
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        let len = self.filtered_indices().len();
+        if len == 0 {
+            self.selected = 0;
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
+    }
+
+    fn active_command(&self) -> Option<PaletteCommand> {
+        let filtered = self.filtered_indices();
+        filtered
+            .get(self.selected)
+            .and_then(|idx| self.commands.get(*idx))
+            .map(|cmd| PaletteCommand {
+                icon: cmd.icon,
+                label: cmd.label.clone(),
+                action: cmd.action.clone(),
+            })
+    }
+}
+
+enum PaletteOutcome {
+    Stay,
+    Close,
+    Run(PaletteAction),
+}
+
+fn handle_palette_key(palette: &mut CommandPalette, key: KeyEvent) -> PaletteOutcome {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Esc => PaletteOutcome::Close,
+        KeyCode::Enter => match palette.active_command() {
+            Some(cmd) => PaletteOutcome::Run(cmd.action),
+            None => PaletteOutcome::Stay,
+        },
+        KeyCode::Up => {
+            palette.move_selection(-1);
+            PaletteOutcome::Stay
+        }
+        KeyCode::Down => {
+            palette.move_selection(1);
+            PaletteOutcome::Stay
+        }
+        KeyCode::PageUp => {
+            palette.move_selection(-10);
+            PaletteOutcome::Stay
+        }
+        KeyCode::PageDown => {
+            palette.move_selection(10);
+            PaletteOutcome::Stay
+        }
+        KeyCode::Backspace => {
+            palette.query.pop();
+            palette.selected = 0;
+            PaletteOutcome::Stay
+        }
+        KeyCode::Char(c) if (!ctrl && !alt) || (ctrl && alt) => {
+            palette.query.push(c);
+            palette.selected = 0;
+            PaletteOutcome::Stay
+        }
+        _ => PaletteOutcome::Stay,
+    }
+}
+
+struct GitPanel {
+    selected: usize,
+    error: Option<String>,
+}
+
+struct GitBranchPanel {
+    branches: Vec<git::GitBranch>,
+    selected: usize,
+    error: Option<String>,
+}
+
+struct BranchPrompt {
+    name: String,
+    error: Option<String>,
+}
+
+struct GitHistory {
+    commits: Vec<git::GitCommit>,
+    selected: usize,
+    error: Option<String>,
+}
+
+struct SessionPanel {
+    sessions: Vec<state::SessionInfo>,
+    selected: usize,
+    error: Option<String>,
+}
+
+struct DiffView {
+    title: String,
+    lines: Vec<String>,
+    scroll: usize,
+}
+
+struct CommitPrompt {
+    message: String,
+    error: Option<String>,
+}
+
+fn line_comment_token(path: Option<&Path>) -> &'static str {
+    let ext = path
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "py" | "sh" | "bash" | "zsh" | "fish" | "toml" | "yaml" | "yml" | "ps1" | "rb" | "pl"
+        | "ini" | "conf" | "cfg" | "mk" | "makefile" => "#",
+        "sql" | "lua" | "hs" => "--",
+        _ => "//",
+    }
+}
+
+fn save_options(backup: bool, preserve_permissions: bool) -> storage::SaveOptions {
+    storage::SaveOptions {
+        create_parents: true,
+        backup,
+        preserve_permissions,
+    }
+}
+
+fn refresh_git_state(root: &Path, git_status: &mut Option<git::GitStatus>) {
+    *git_status = git::status(root).ok();
+}
+
+fn build_palette_commands(recent: &[PathBuf], git_available: bool) -> Vec<PaletteCommand> {
+    let command = |icon: &'static str, label: &str, action: PaletteAction| PaletteCommand {
+        icon,
+        label: label.to_string(),
+        action,
+    };
+    let mut commands = vec![
+        command("✚", "New file", PaletteAction::NewFile),
+        command("▤", "Open file picker", PaletteAction::OpenPicker),
+        command("▣", "Save", PaletteAction::Save),
+        command("▧", "Save As", PaletteAction::SaveAs),
+        command("▦", "Save All", PaletteAction::SaveAll),
+        command("↻", "Reload from disk", PaletteAction::Reload),
+        command("⊘", "Toggle read-only", PaletteAction::ToggleReadOnly),
+        command(
+            "⇄",
+            "Cycle encoding (UTF-8 / BOM / UTF-16)",
+            PaletteAction::CycleEncoding,
+        ),
+        command(
+            "↵",
+            "Cycle line ending (LF / CRLF / CR)",
+            PaletteAction::CycleLineEnding,
+        ),
+        command(
+            "◈",
+            "Toggle preserve permissions",
+            PaletteAction::TogglePreservePermissions,
+        ),
+        command("▥", "Toggle save backups", PaletteAction::ToggleBackups),
+        command("↺", "Restore backup", PaletteAction::RestoreBackup),
+        command(
+            "⌫",
+            "Trim trailing whitespace",
+            PaletteAction::TrimWhitespace,
+        ),
+        command("⌗", "Toggle line comment", PaletteAction::ToggleComment),
+        command("⧉", "Duplicate line", PaletteAction::DuplicateLine),
+        command("↑", "Move line/selection up", PaletteAction::MoveLineUp),
+        command("↓", "Move line/selection down", PaletteAction::MoveLineDown),
+        command("↶", "Reopen closed tab", PaletteAction::ReopenClosedTab),
+        command(
+            "◎",
+            "Project search & replace",
+            PaletteAction::ProjectSearch,
+        ),
+        command("⎇", "Git status panel", PaletteAction::GitStatus),
+        command("±", "Git diff current file", PaletteAction::GitDiff),
+        command("⊕", "Git stage current file", PaletteAction::GitStage),
+        command("⊖", "Git unstage current file", PaletteAction::GitUnstage),
+        command("⊞", "Git stage all", PaletteAction::GitStageAll),
+        command("⊟", "Git unstage all", PaletteAction::GitUnstageAll),
+        command("✓", "Git commit...", PaletteAction::GitCommit),
+        command("⋔", "Git branches...", PaletteAction::GitBranches),
+        command("≡", "Git history...", PaletteAction::GitHistory),
+        command("✕", "Git discard current file", PaletteAction::GitDiscard),
+        command("⊡", "Save session", PaletteAction::SaveSession),
+        command("≣", "List sessions", PaletteAction::ListSessions),
+        command("⊗", "Clear saved session", PaletteAction::ClearSession),
+        command("⌘", "Show keybindings", PaletteAction::ShowHelp),
+        command("⇥", "Quit", PaletteAction::Quit),
+    ];
+    if !git_available {
+        commands.retain(|c| !c.action.requires_git());
+    }
+    for (idx, path) in recent.iter().enumerate().take(10) {
+        commands.push(command(
+            "◷",
+            &format!("Recent {}: {}", idx + 1, path.display()),
+            PaletteAction::OpenRecent(path.clone()),
+        ));
+    }
+    commands
+}
+
+struct RestoredSession {
+    tabs: Vec<Tab>,
+    layout: PaneLayout,
+    show_hidden: Option<bool>,
+    respect_gitignore: Option<bool>,
+}
+
+fn save_session_state(
+    root: &Path,
+    tabs: &[Tab],
+    layout: &PaneLayout,
+    show_hidden: bool,
+    respect_gitignore: bool,
+) -> Result<(), String> {
+    let active = layout.active_tab();
+    let mut lines = Vec::new();
+    let mut active_saved = 0usize;
+    for (index, tab) in tabs.iter().enumerate() {
+        let Some(path) = tab.path.as_ref() else {
+            continue;
+        };
+        if tab.new_file {
+            continue;
+        }
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(path.to_string_lossy().as_bytes());
+        let (top, left) = tab.editor.scroll_offsets();
+        if index == active {
+            active_saved = lines.len();
+        }
+        lines.push(format!(
+            "tab\t{encoded}\t{}\t{top}\t{left}\n",
+            tab.editor.cursor_index()
+        ));
+    }
+    let root_encoded =
+        base64::engine::general_purpose::STANDARD.encode(root.to_string_lossy().as_bytes());
+    let mut out = String::from("PROMIX_SESSION_V1\n");
+    out.push_str(&format!(
+        "prefs\t{}\t{}\n",
+        u8::from(show_hidden),
+        u8::from(respect_gitignore)
+    ));
+    out.push_str(&format!(
+        "meta\t{root_encoded}\t{}\t{}\n",
+        state::session_timestamp(),
+        lines.len()
+    ));
+    out.push_str(&format!("active\t{active_saved}\n"));
+    for line in lines {
+        out.push_str(&line);
+    }
+    state::save_session(root, &out)
+}
+
+fn restore_session_from_content(content: &str) -> Option<RestoredSession> {
+    let mut lines = content.lines();
+    if lines.next()? != "PROMIX_SESSION_V1" {
+        return None;
+    }
+    let mut active_saved = 0usize;
+    let mut show_hidden = None;
+    let mut respect_gitignore = None;
+    let mut saved: Vec<(PathBuf, usize, usize, usize)> = Vec::new();
+    for line in lines {
+        let mut parts = line.split('\t');
+        match parts.next() {
+            Some("prefs") => {
+                show_hidden = parts.next().map(|v| v == "1");
+                respect_gitignore = parts.next().map(|v| v == "1");
+            }
+            Some("active") => {
+                active_saved = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+            Some("tab") => {
+                let Some(encoded) = parts.next() else {
                     continue;
-                }
-
-                // Ctrl+Q always works, even while the help overlay, a prompt
-                // or the file picker has focus.
-                let active = layout.active_tab();
-
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
-                {
-                    picker = None;
-                    new_file_input = None;
-                    save_as = false;
-                    quit_after_save = false;
-                    jump_input = None;
-                    find = None;
-                    show_help = false;
-                    if tabs.iter().any(|tab| tab.dirty) {
-                        confirm_quit = true;
-                    } else {
-                        break Ok(());
-                    }
-                    continue;
-                }
-
-                // Ctrl+N works from the finder too: close it and ask for a name.
-                if picker.is_some()
-                    && !picker.as_ref().is_some_and(|p| p.is_folder_mode())
-                    && key.modifiers.contains(KeyModifiers::CONTROL)
-                    && key.code == KeyCode::Char('n')
-                {
-                    picker = None;
-                    save_as = false;
-                    new_file_input = Some(String::new());
-                    status.set("[NEW FILE][➤ Type a name, Enter to create]");
-                    continue;
-                }
-
-                if let Some(picker_state) = picker.as_mut() {
-                    match handle_picker_key(picker_state, key, &root) {
-                        PickerAction::Stay => {
-                            if is_folder_toggle_key(key) {
-                                if picker_state.is_folder_mode() {
-                                    status
-                                        .set("[FOLDERS][➤ Type path (~/),  / Tab, Enter choose]");
-                                } else {
-                                    status.set(
-                                        "[PICKER][➤ Type to filter, Alt+O / Ctrl+D for folders]",
-                                    );
-                                }
-                            }
-                        }
-                        PickerAction::Close => {
-                            picker = None;
-                            status.set("[PICKER][➤ closed]");
-                        }
-                        PickerAction::Open(selected) => {
-                            let mut pane_tab = layout.active_tab();
-                            match open_path_in_tabs(&mut tabs, &mut pane_tab, selected) {
-                                Ok(message) => {
-                                    layout.set_active_tab(pane_tab);
-                                    picker = None;
-                                    status.set(message);
-                                }
-                                Err(message) => status.set(message),
-                            }
-                        }
-                        PickerAction::SelectRoot(new_root) => {
-                            let resolved = fs::canonicalize(&new_root).unwrap_or(new_root);
-                            root = resolved;
-                            picker = Some(Picker::new(&root));
-                            status.set(format!("[ROOT][➤ {}]", root.display()));
-                        }
-                    }
-                    continue;
-                }
-
-                // File name prompt: Ctrl+N creates a new tab, Ctrl+S on an
-                // unnamed tab names and saves the current tab.
-                if new_file_input.is_some() {
-                    match key.code {
-                        KeyCode::Enter => {
-                            let input = new_file_input.take().unwrap_or_default();
-                            if input.trim().is_empty() {
-                                status.set(if save_as {
-                                    "[SAVE AS][➤ Name can't be empty"
-                                } else {
-                                    "[NEW FILE][➤ Name can't be empty"
-                                });
-                                new_file_input = Some(input);
-                                continue;
-                            }
-
-                            if save_as {
-                                save_as = false;
-                                match create_new_file(&root, &input) {
-                                    Ok(target) => {
-                                        let target_path = Some(target.clone());
-                                        match save(&target_path, &tabs[active].editor) {
-                                            Ok(message) => {
-                                                tabs[active].path = Some(target);
-                                                tabs[active].dirty = false;
-                                                status.set(message);
-                                                if quit_after_save {
-                                                    let next = tabs.iter().position(|tab| {
-                                                        tab.dirty && tab.path.is_none()
-                                                    });
-                                                    match next {
-                                                        Some(index) => {
-                                                            layout.set_active_tab(index);
-                                                            save_as = true;
-                                                            new_file_input = Some(String::new());
-                                                            status.set(format!(
-                                                                "[SAVE AS][➤ Tab {} has no name]",
-                                                                index + 1
-                                                            ));
-                                                        }
-                                                        None => break Ok(()),
-                                                    }
-                                                }
-                                            }
-                                            Err(message) => status.set(message),
-                                        }
-                                    }
-                                    Err(message) => status.set(message),
-                                }
-                            } else {
-                                let mut pane_tab = layout.active_tab();
-                                match create_file_in_tabs(&root, &mut tabs, &mut pane_tab, &input) {
-                                    Ok(message) => {
-                                        layout.set_active_tab(pane_tab);
-                                        status.set(message);
-                                    }
-                                    Err(message) => status.set(message),
-                                }
-                            }
-                        }
-                        KeyCode::Esc => {
-                            new_file_input = None;
-                            save_as = false;
-                            quit_after_save = false;
-                            status.set("[CANCELED][➤ File name]");
-                        }
-                        KeyCode::Backspace => {
-                            if let Some(buf) = new_file_input.as_mut() {
-                                buf.pop();
-                            }
-                        }
-                        KeyCode::Char(c)
-                            if !key.modifiers.contains(KeyModifiers::CONTROL)
-                                && !key.modifiers.contains(KeyModifiers::ALT) =>
-                        {
-                            if let Some(buf) = new_file_input.as_mut() {
-                                if buf.len() < 256 {
-                                    buf.push(c);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-
-                // Jump on line no function
-                if jump_input.is_some() {
-                    match key.code {
-                        KeyCode::Enter => {
-                            let input = jump_input.take().unwrap_or_default();
-                            let total = tabs[active].editor.len_lines();
-                            match input.parse::<usize>() {
-                                Ok(n) if (1..=total).contains(&n) => {
-                                    tabs[active].editor.goto_line(n - 1);
-                                    status.set(format!("[JUMPED-ON][➤ {n}]"));
-                                }
-                                _ => {
-                                    status.set(if input.is_empty() {
-                                        format!("[INVALID][➤ 1-{total}]")
-                                    } else {
-                                        format!("[INVALID-LINE][➤ No line {input} (1-{total})]")
-                                    });
-                                }
-                            }
-                        }
-                        KeyCode::Esc => {
-                            jump_input = None;
-                            status.set("[CANCELED][➤ Jump to line]".to_string());
-                        }
-                        KeyCode::Backspace => {
-                            if let Some(buf) = jump_input.as_mut() {
-                                buf.pop();
-                            }
-                        }
-                        KeyCode::Char(c) if c.is_ascii_digit() => {
-                            if let Some(buf) = jump_input.as_mut() {
-                                if buf.len() < 9 {
-                                    buf.push(c);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-
-                // Save all / discard all / cancel.
-                if confirm_quit {
-                    match key.code {
-                        KeyCode::Char('y') | KeyCode::Char('Y') => {
-                            match save_dirty_named_tabs(&mut tabs) {
-                                Ok(unnamed) if unnamed.is_empty() => break Ok(()),
-                                Ok(unnamed) => {
-                                    layout.set_active_tab(unnamed[0]);
-                                    confirm_quit = false;
-                                    save_as = true;
-                                    quit_after_save = true;
-                                    new_file_input = Some(String::new());
-                                    status.set(format!(
-                                        "[SAVE AS][➤ Tab {} has no name]",
-                                        unnamed[0] + 1
-                                    ));
-                                }
-                                Err(message) => status.set(message),
-                            }
-                        }
-                        KeyCode::Char('n') | KeyCode::Char('N') => break Ok(()),
-                        KeyCode::Esc => {
-                            confirm_quit = false;
-                            status.set("Quit cancelled".to_string());
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-
-                // ctrl + h for help menu
-                if show_help {
-                    if key.code == KeyCode::Esc
-                        || (key.modifiers.contains(KeyModifiers::CONTROL)
-                            && key.code == KeyCode::Char('h'))
-                    {
-                        show_help = false;
-                    }
-                    continue;
-                }
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('h') {
-                    show_help = true;
-                    continue;
-                }
-                // This is the find & replace keybindngs
-                // Find / replace prompt owns the keyboard while it is open.
-                if find.is_some() && key.code == KeyCode::Esc {
-                    find = None;
-                    tabs[active].editor.clear_search_matches();
-                    tabs[active].editor.cancel_selection();
-                    status.set("[CANCELED][➤ Find");
-                    continue;
-                }
-
-                if find.is_some() {
-                    let mut close_find = false;
-
-                    if let Some(state) = find.as_mut() {
-                        match key.code {
-                            KeyCode::Enter => {
-                                if state.query.is_empty() {
-                                    status.set("[FIND][➤ Type something to find first");
-                                } else if state.global && state.field == FindField::Replace {
-                                    let total = state.matches.len();
-
-                                    // Bottom-up so earlier char offsets stay valid.
-                                    for m in state.matches.iter().rev() {
-                                        tabs[active].editor.move_cursor_to(m.start);
-                                        tabs[active].editor.start_selection();
-                                        tabs[active].editor.extend_selection_to(m.end);
-                                        tabs[active].editor.insert_str(&state.replacement);
-                                    }
-                                    tabs[active].editor.cancel_selection();
-                                    if total > 0 {
-                                        tabs[active].dirty = true;
-                                    }
-                                    tabs[active].editor.clear_search_matches();
-                                    state.matches.clear();
-                                    state.index = None;
-                                    status.set(if total == 0 {
-                                        "[GLOBAL][➤ No matches".to_string()
-                                    } else {
-                                        format!("[GLOBAL][➤ Replaced {total} occurrence(s)")
-                                    });
-                                    close_find = true;
-                                } else if state.global {
-                                    // Global replace: first Enter moves to the replacement field.
-                                    state.field = FindField::Replace;
-                                    status.set(format!(
-                                        "[GLOBAL][➤ {} match(es). Type the replacement",
-                                        state.matches.len()
-                                    ));
-                                } else if state.field == FindField::Query {
-                                    let next = match state.index {
-                                        Some(i) if !state.matches.is_empty() => {
-                                            (i + 1) % state.matches.len()
-                                        }
-                                        _ => first_match_at_or_after(
-                                            &tabs[active].editor,
-                                            state,
-                                            true,
-                                        )
-                                        .unwrap_or(0),
-                                    };
-                                    if state.matches.is_empty() {
-                                        status.set("[FIND][➤ No matches");
-                                    } else {
-                                        let range = state.matches[next].clone();
-                                        move_to_match(&mut tabs[active].editor, &range);
-                                        state.index = Some(next);
-                                        status.set(format!(
-                                            "[{}/{}][➤ line {}]",
-                                            next + 1,
-                                            state.matches.len(),
-                                            tabs[active].editor.rope().char_to_line(range.start)
-                                                + 1
-                                        ));
-                                    }
-                                } else if let Some(index) =
-                                    current_match(&tabs[active].editor, state)
-                                {
-                                    let range = state.matches[index].clone();
-                                    let line =
-                                        tabs[active].editor.rope().char_to_line(range.start) + 1;
-                                    let replaced_len = range.end - range.start;
-                                    let replacement_len = state.replacement.chars().count();
-
-                                    move_to_match(&mut tabs[active].editor, &range);
-                                    tabs[active].editor.insert_str(&state.replacement);
-                                    tabs[active].dirty = true;
-
-                                    // query from matching itself again.
-                                    state.matches.remove(index);
-                                    let delta = replacement_len as isize - replaced_len as isize;
-                                    if delta != 0 {
-                                        for m in &mut state.matches[index..] {
-                                            m.start = (m.start as isize + delta) as usize;
-                                            m.end = (m.end as isize + delta) as usize;
-                                        }
-                                    }
-
-                                    tabs[active]
-                                        .editor
-                                        .set_search_matches(state.matches.clone());
-                                    tabs[active].editor.cancel_selection();
-
-                                    if let Some(next) = state.matches.get(index).cloned() {
-                                        move_to_match(&mut tabs[active].editor, &next);
-                                        state.index = Some(index);
-                                        status.set(format!(
-                                            "[REPLACED][➤ line {}][{} match(es) left]",
-                                            line,
-                                            state.matches.len()
-                                        ));
-                                    } else {
-                                        state.index = None;
-                                        status.set(format!("[REPLACED][➤ line {}][done]", line));
-                                    }
-                                } else {
-                                    status.set("[FIND][➤ No matches");
-                                }
-                            }
-                            KeyCode::Tab | KeyCode::BackTab => {
-                                state.field = match state.field {
-                                    FindField::Query => FindField::Replace,
-                                    FindField::Replace => FindField::Query,
-                                };
-                            }
-                            KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                                state.exact = !state.exact;
-                                refresh_find(&mut tabs[active].editor, state);
-                            }
-                            KeyCode::Backspace => {
-                                state.active_text_mut().pop();
-                                if state.field == FindField::Query {
-                                    refresh_find(&mut tabs[active].editor, state);
-                                }
-                            }
-                            KeyCode::Char(c)
-                                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-                            {
-                                state.active_text_mut().push(c);
-                                if state.field == FindField::Query {
-                                    refresh_find(&mut tabs[active].editor, state);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-
-                    if close_find {
-                        find = None;
-                    }
-                    continue;
-                }
-
-                // Vertical / Horizontal recursive split: Ctrl+\ and Ctrl+Shift+\ (or Ctrl+|)
-                if is_horizontal_split_key(key) {
-                    status.set(layout.split_active(SplitAxis::Horizontal, tabs.len()));
-                    continue;
-                }
-                if is_vertical_split_key(key) {
-                    status.set(layout.split_active(SplitAxis::Vertical, tabs.len()));
-                    continue;
-                }
-
-                // Alt+W closes only the focused split pane (keeps tabs open).
-                if key.modifiers.contains(KeyModifiers::ALT)
-                    && matches!(key.code, KeyCode::Char('w') | KeyCode::Char('W'))
-                {
-                    if layout.close_active_pane() {
-                        status.set(format!(
-                            "[SPLIT][➤ Closed pane ({} left)]",
-                            layout.pane_count()
-                        ));
-                    } else {
-                        status.set("[SPLIT][➤ Only 1 pane open]");
-                    }
-                    continue;
-                }
-
-                // Alt + Arrow keys move focus spatially across split panes
-                if key.modifiers.contains(KeyModifiers::ALT) && layout.move_focus_by_key(key.code) {
-                    let title = tabs[layout.active_tab()].title();
-                    status.set(format!(
-                        "[PANE {}][➤ {title}]",
-                        layout.active_position() + 1
-                    ));
-                    continue;
-                }
-
-                if matches!(key.code, KeyCode::F(8))
-                    || (key.modifiers.contains(KeyModifiers::CONTROL)
-                        && key.code == KeyCode::Char(' '))
-                {
-                    tabs[active].editor.toggle_select_mode();
-                    if tabs[active].editor.select_mode() {
-                        status.set("[SELECT][➤ Arrows extend, F8/Ctrl+Space/Esc exits]");
-                    } else {
-                        status.set("[SELECT][➤ off]");
-                    }
-                    continue;
-                }
-
-                // Tab switching: Ctrl+P previous, Ctrl+Y next (also
-                // Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgUp / Ctrl+PgDn).
-                let tab_delta = if key.modifiers.contains(KeyModifiers::CONTROL) {
-                    match key.code {
-                        KeyCode::Char('p')
-                        | KeyCode::Char('P')
-                        | KeyCode::BackTab
-                        | KeyCode::PageUp => Some(-1isize),
-                        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::PageDown => Some(1isize),
-                        KeyCode::Tab => {
-                            if key.modifiers.contains(KeyModifiers::SHIFT) {
-                                Some(-1isize)
-                            } else {
-                                Some(1isize)
-                            }
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
                 };
-                if let Some(delta) = tab_delta {
-                    if tabs.len() > 1 {
-                        let next =
-                            ((active as isize + delta).rem_euclid(tabs.len() as isize)) as usize;
-                        layout.set_active_tab(next);
-                        status.set(format!("[TAB][➤ {}]", tabs[next].title()));
-                    }
+                let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
                     continue;
-                }
-
-                // Ctrl+W closes the split pane when down to 1 tab (or closes the active tab).
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w') {
-                    if tabs.len() <= 1 && layout.is_split() {
-                        layout.close_active_pane();
-                        status.set("[SPLIT][➤ Closed split pane]");
-                    } else if tabs.len() <= 1 {
-                        status.set("[TABS][➤ Can't close the last tab]");
-                    } else if tabs[active].dirty {
-                        status.set("[UNSAVED][➤ Save before closing this tab]");
-                    } else {
-                        tabs.remove(active);
-                        layout.after_tab_removed(active, tabs.len());
-                        status.set(format!("[TAB][➤ {}]", tabs[layout.active_tab()].title()));
-                    }
+                };
+                let Ok(text) = String::from_utf8(bytes) else {
                     continue;
-                }
-
-                // Ctrl + f -> find (case-insensitive by default)
-                // Ctrl + g -> global find & replace
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
-                {
-                    tabs[active].editor.clear_search_matches();
-                    tabs[active].editor.cancel_selection();
-                    find = Some(FindState::new(false, false));
-                    status.set("[FIND][➤ Type to find");
-                    continue;
-                }
-
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Char('g') | KeyCode::Char('G'))
-                {
-                    tabs[active].editor.clear_search_matches();
-                    tabs[active].editor.cancel_selection();
-                    find = Some(FindState::new(true, false));
-                    status.set("[GLOBAL][➤ Type to find");
-                    continue;
-                }
-
-                // Ctrl + j handler: ask for a line number on the status bar
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('j') {
-                    jump_input = Some(String::new());
-                    continue;
-                }
-
-                // Ctrl + o handler for open file exp
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
-                    picker = Some(Picker::new(&root));
-                    status.set("[PICKER][➤ Type to filter, Alt+O / Ctrl+D for folders]");
-                    continue;
-                }
-
-                //ctrl + n holder: always allowed, opens the new file in a tab.
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('n') {
-                    save_as = false;
-                    quit_after_save = false;
-                    new_file_input = Some(String::new());
-                    status.set("[NEW FILE][➤ Enter name to create new file]");
-                    continue;
-                }
-
-                // Ctrl + s handler: unnamed buffers ask for a name first.
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
-                    if tabs[active].path.is_none() {
-                        save_as = true;
-                        quit_after_save = false;
-                        new_file_input = Some(String::new());
-                        status.set("[SAVE AS][➤ Type a file name, Enter to save]");
-                    } else {
-                        match save(&tabs[active].path, &tabs[active].editor) {
-                            Ok(message) => {
-                                status.set(message);
-                                tabs[active].dirty = false;
-                            }
-                            Err(message) => status.set(message),
-                        }
-                    }
-                    continue;
-                }
-
-                //Ctrl + a: select all
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a') {
-                    tabs[active].editor.select_all();
-                    continue;
-                }
-
-                // Ctrl+C / Ctrl+Insert copy. Headless/SSH sessions fall back to
-                // OSC 52 plus an internal buffer automatically.
-                let copy_shortcut = key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(
-                        key.code,
-                        KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Insert
-                    );
-                if copy_shortcut {
-                    if let Some(text) = tabs[active].editor.selected_text() {
-                        clipboard.copy(&text);
-                        status.set("[COPIED]");
-                    }
-                    continue;
-                }
-
-                // Ctrl+V / Shift+Insert paste. Uses the native clipboard when
-                // available, then the internal buffer for headless sessions.
-                let paste_shortcut = (key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')))
-                    || (key.modifiers.contains(KeyModifiers::SHIFT) && key.code == KeyCode::Insert);
-                if paste_shortcut {
-                    match clipboard.paste() {
-                        Some(text) => {
-                            if tabs[active].editor.insert_str(&normalize_paste(&text)) {
-                                tabs[active].dirty = true;
-                            }
-                        }
-                        None => status.set("[PASTE][➤ No clipboard; use terminal paste]"),
-                    }
-                    continue;
-                }
-
-                // ctrl + z handler
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('z') {
-                    if tabs[active].editor.undo() {
-                        tabs[active].dirty = true;
-                        status.set("[UNDO][➤ Change reverted]".to_string());
-                    } else {
-                        status.set("[UNDO][➤ Nothing to undo]".to_string());
-                    }
-                    continue;
-                }
-
-                // ctrl + r handler
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
-                    if tabs[active].editor.redo() {
-                        tabs[active].dirty = true;
-                        status.set("[REDO][➤ Change re-applied]".to_string());
-                    } else {
-                        status.set("[REDO][➤ Nothing to redo]".to_string());
-                    }
-                    continue;
-                }
-
-                // dirty file marker..
-                if tabs[active].editor.input(key) {
-                    tabs[active].dirty = true;
-                }
-            }
-
-            // paste past and line jump event holder
-            Event::Paste(text) => {
-                if let Some(p) = picker.as_mut() {
-                    let filter = normalize_paste(&text).replace('\n', " ");
-                    p.push_str(&filter);
-                    continue;
-                }
-                if let Some(buf) = new_file_input.as_mut() {
-                    let filter = normalize_paste(&text).replace('\n', " ");
-                    if buf.len() + filter.len() < 256 {
-                        buf.push_str(&filter);
-                    }
-                    continue;
-                }
-                let active = layout.active_tab();
-                if !confirm_quit
-                    && !show_help
-                    && jump_input.is_none()
-                    && new_file_input.is_none()
-                    && find.is_none()
-                    && tabs[active].editor.insert_str(&normalize_paste(&text))
-                {
-                    tabs[active].dirty = true;
-                }
-            }
-
-            // Mouse/cursor event handler
-            Event::Mouse(mouse) => {
-                if confirm_quit
-                    || show_help
-                    || jump_input.is_some()
-                    || new_file_input.is_some()
-                    || find.is_some()
-                    || picker.is_some()
-                {
-                    continue;
-                }
-                let position = Position::new(mouse.column, mouse.row);
-                let mut switched_pane = false;
-                if layout.is_split()
-                    && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-                {
-                    if let Some(idx) = layout.focus_at_position(position) {
-                        switched_pane = true;
-                        let title = tabs[layout.active_tab()].title();
-                        status.set(format!("[PANE {}][➤ {title}]", idx + 1));
-                    }
-                }
-                let active = layout.active_tab();
-                match mouse.kind {
-                    MouseEventKind::Down(MouseButton::Left) => {
-                        let char_idx = if switched_pane {
-                            if let Some(pane) = layout.active_pane()
-                                && let Some((scroll_top, scroll_left)) = pane.last_scroll
-                            {
-                                let inner = Block::bordered()
-                                    .border_type(BorderType::Rounded)
-                                    .inner(pane.rect);
-                                tabs[active].editor.char_at_position_with_scroll(
-                                    inner,
-                                    scroll_top,
-                                    scroll_left,
-                                    position,
-                                )
-                            } else {
-                                tabs[active].editor.char_at_position(position)
-                            }
-                        } else {
-                            tabs[active].editor.char_at_position(position)
-                        };
-                        if let Some(char_idx) = char_idx {
-                            tabs[active].editor.cancel_selection();
-                            tabs[active].editor.move_cursor_to(char_idx);
-                            tabs[active].editor.start_selection();
-                        }
-                    }
-                    MouseEventKind::Drag(MouseButton::Left) => {
-                        if let Some(char_idx) = tabs[active].editor.char_at_position(position) {
-                            tabs[active].editor.extend_selection_to(char_idx);
-                        }
-                    }
-                    MouseEventKind::Up(MouseButton::Left) => {}
-                    // scrolling feature vertical
-                    MouseEventKind::ScrollUp => tabs[active].editor.scroll_lines(-1),
-                    MouseEventKind::ScrollDown => tabs[active].editor.scroll_lines(1),
-                    // scrolling feature horizontal
-                    MouseEventKind::ScrollLeft => tabs[active].editor.scroll_cols(-3),
-                    MouseEventKind::ScrollRight => tabs[active].editor.scroll_cols(3),
-                    _ => {}
-                }
+                };
+                let cursor = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                let top = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                let left = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                saved.push((PathBuf::from(text), cursor, top, left));
             }
             _ => {}
         }
     }
-}
-
-// Create a new file inside the folder promix was satted from.
-fn create_new_file(root: &Path, input: &str) -> Result<PathBuf, String> {
-    let input = input.trim();
-    if input.is_empty() {
-        return Err("[NEW FILE][➤ Name Can't be empty]".to_string());
-    }
-    let requested = Path::new(input);
-    let target = if requested.is_absolute() {
-        requested.to_path_buf()
-    } else {
-        root.join(requested)
-    };
-    if target.is_dir() {
-        return Err(format!("[NEW FILE][➤ {} is a directory]", target.display()));
-    }
-    if target.exists() {
-        return Ok(target);
-    }
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("[NEW FILE][➤ Can't create {}: {e}]", parent.display()))?;
-        }
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|e| format!("[NEW FILE][➤ Can't create {}: {e}]", target.display()))?;
-    Ok(target)
-}
-
-// file save and error holder
-fn save(path: &Option<PathBuf>, editor: &Editor) -> Result<String, String> {
-    let Some(path) = path else {
-        return Err("[USAGE][➤ promix <new/path of that file>".to_string());
-    };
-
-    let file = fs::File::create(path).map_err(|e| format!("[PROMIX][➤ Save Failed: {e}"))?;
-    let mut writer = io::BufWriter::new(file);
-    editor
-        .rope()
-        .write_to(&mut writer)
-        .map_err(|e| format!("[PROMIX][➤ Save Failed: {e}"))?;
-    writer
-        .flush()
-        .map_err(|e| format!("[PROMIX][➤ Save Failed: {e}"))?;
-    Ok(format!("[PROMIX][➤ Saved {}", path.display()))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render(
-    frame: &mut Frame,
-    tabs_vec: &mut [Tab],
-    layout: &mut PaneLayout,
-    tabs: &[(String, bool, bool)],
-    status: &str,
-    confirm_quit: bool,
-    show_help: bool,
-    jump_input: Option<&str>,
-    new_file_input: Option<&str>,
-    save_as: bool,
-    find: Option<&FindState>,
-    picker: Option<&Picker>,
-) {
-    // Tab strip is only shown once a second tab exists.
-    let (tab_area, editor_area) = if tabs.len() > 1 {
-        let [tab_area, editor_area] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(frame.area());
-        (Some(tab_area), editor_area)
-    } else {
-        (None, frame.area())
-    };
-    let [editor_area, bar_area] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(editor_area);
-
-    if let Some(tab_area) = tab_area {
-        let mut spans = Vec::new();
-        for (title, is_active, is_dirty) in tabs {
-            let marker = if *is_dirty { " 🌿 " } else { " " };
-            let style = if *is_active {
-                Style::default()
-                    .fg(Color::Rgb(17, 17, 27))
-                    .bg(Color::Rgb(137, 180, 250))
-            } else {
-                Style::default()
-                    .fg(Color::Rgb(147, 153, 178))
-                    .bg(Color::Rgb(30, 30, 46))
-            };
-            spans.push(Span::styled(format!(" {title}{marker}"), style));
-            spans.push(Span::styled(
-                "│",
-                Style::default().fg(Color::Rgb(88, 91, 112)),
-            ));
-        }
-        frame.render_widget(Paragraph::new(Line::from(spans)), tab_area);
-    }
-
-    let accent = Color::Rgb(137, 180, 250);
-    let dim_border = Color::Rgb(88, 91, 112);
-
-    layout.root.assign_rects(editor_area);
-    let mut panes = Vec::new();
-    layout.root.collect_panes(&mut panes);
-
-    if panes.len() > 1 {
-        // Draw inactive panes first, active pane last so `last_area` stays on active pane.
-        let active_id = layout.active_id;
-        let active_tab = layout.active_tab();
-        for (idx, pane) in panes.iter().enumerate() {
-            if pane.id == active_id {
-                continue;
+    let mut tabs = Vec::new();
+    let mut restored_active = None;
+    for (saved_idx, (path, cursor, top, left)) in saved.into_iter().enumerate() {
+        if let Ok(mut tab) = load_tab(&path) {
+            tab.editor.set_cursor_index(cursor);
+            tab.editor.set_scroll_offsets(top, left);
+            if saved_idx == active_saved {
+                restored_active = Some(tabs.len());
             }
-            let dirty = if tabs_vec[pane.tab].dirty {
-                " 🌿"
-            } else {
-                ""
-            };
-            let title = format!(" {} {}{} ", idx + 1, tabs_vec[pane.tab].title(), dirty);
-            let block = Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(dim_border))
-                .title(title);
-            let inner = block.inner(pane.rect);
-            frame.render_widget(block, pane.rect);
-            let last_scroll = if pane.tab == active_tab {
-                Some(tabs_vec[pane.tab].editor.render_shared(frame, inner))
-            } else {
-                tabs_vec[pane.tab].editor.render(frame, inner);
-                None
-            };
-            if let Some(p) = layout.root.find_pane_mut(pane.id) {
-                p.last_scroll = last_scroll;
-            }
-        }
-        if let Some((idx, pane)) = panes.iter().enumerate().find(|(_, p)| p.id == active_id) {
-            let dirty = if tabs_vec[pane.tab].dirty {
-                " 🌿"
-            } else {
-                ""
-            };
-            let title = format!(" {} {}{} ", idx + 1, tabs_vec[pane.tab].title(), dirty);
-            let block = Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(accent))
-                .title(title);
-            let inner = block.inner(pane.rect);
-            frame.render_widget(block, pane.rect);
-            tabs_vec[pane.tab].editor.render(frame, inner);
-            if let Some(p) = layout.root.find_pane_mut(pane.id) {
-                p.last_scroll = None;
-            }
-        }
-    } else {
-        let tab_idx = layout.active_tab();
-        let editor_block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(dim_border));
-        let editor_inner = editor_block.inner(editor_area);
-        frame.render_widget(editor_block, editor_area);
-        tabs_vec[tab_idx].editor.render(frame, editor_inner);
-        if let Some(p) = layout.root.find_pane_mut(layout.active_id) {
-            p.last_scroll = None;
+            tabs.push(tab);
         }
     }
-
-    let tab = &tabs_vec[layout.active_tab()];
-
-    if confirm_quit {
-        let bg = Color::Rgb(30, 30, 46);
-        let fg = Color::Rgb(205, 214, 244);
-
-        let key_style = Style::default().fg(Color::Rgb(243, 139, 168)).bg(bg);
-        let text_style = Style::default().fg(fg).bg(bg);
-
-        let dirty_tabs: Vec<(usize, &str)> = tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, _, dirty))| *dirty)
-            .map(|(index, (title, _, _))| (index, title.as_str()))
-            .collect();
-
-        let header = if dirty_tabs.len() == 1 {
-            " [☔][UNSAVED] This tab is not saved:".to_string()
-        } else {
-            format!(" [☔][UNSAVED] {} tabs are not saved:", dirty_tabs.len())
-        };
-        let mut warning_lines = vec![Line::from(""), Line::from(Span::styled(header, key_style))];
-        for (index, title) in dirty_tabs.iter().take(5) {
-            warning_lines.push(Line::from(Span::styled(
-                format!("   Tab {}: {title}", index + 1),
-                text_style,
-            )));
-        }
-        if dirty_tabs.len() > 5 {
-            warning_lines.push(Line::from(Span::styled(
-                format!("   … and {} more", dirty_tabs.len() - 5),
-                text_style,
-            )));
-        }
-        warning_lines.push(Line::from(""));
-        warning_lines.push(Line::from(vec![
-            Span::styled(" [y][➤ ", key_style),
-            Span::styled("   Save all & quit ", text_style),
-        ]));
-        warning_lines.push(Line::from(vec![
-            Span::styled(" [n][➤ ", key_style),
-            Span::styled("   Quit without saving ", text_style),
-        ]));
-        warning_lines.push(Line::from(vec![
-            Span::styled(" [ESC][➤ ", key_style),
-            Span::styled(" Cancel  ", text_style),
-        ]));
-
-        let popup_height = (warning_lines.len() as u16 + 2).min(frame.area().height);
-        let popup_area = centered_rect(40, popup_height, frame.area());
-        frame.render_widget(Clear, popup_area);
-
-        // warning window holder
-        let warning = Paragraph::new(warning_lines)
-            .block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(Color::Rgb(243, 139, 168)))
-                    .title("][WARNING]["),
-            )
-            .style(Style::default().bg(bg));
-        frame.render_widget(warning, popup_area);
+    if tabs.is_empty() {
+        return None;
     }
-
-    // Status bar color properties
-    let bg = Color::Rgb(30, 30, 46);
-    let fg = Color::Rgb(205, 214, 244);
-    let dim = Color::Rgb(147, 153, 178);
-    let accent = Color::Rgb(137, 180, 250);
-    let yellow = Color::Rgb(249, 226, 175);
-
-    let (row, col) = tab.editor.cursor();
-    let clock = current_clock_long();
-    let cursor_text = format!("[LN ➤ {}][COL ➤ {}]", row + 1, col + 1);
-
-    // right side of status bar bug fix
-    let right_line = Line::from(vec![
-        Span::styled(cursor_text, Style::default().fg(accent).bg(bg)),
-        Span::styled(format!(" {clock} "), Style::default().fg(accent).bg(bg)),
-    ]);
-
-    let right_width = (right_line.width() as u16).min(bar_area.width);
-
-    let [left_area, right_area] =
-        Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(bar_area);
-    let mut left_spans = vec![Span::styled(
-        " [PROMIX][☯] ",
-        Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
-    )];
-
-    if tab.dirty {
-        left_spans.push(Span::styled(" 🌿", Style::default().fg(yellow).bg(bg)));
-    }
-    if tab.editor.select_mode() {
-        left_spans.push(Span::styled(
-            " [SELECT]",
-            Style::default().fg(bg).bg(yellow),
-        ));
-    }
-
-    if let Some(find) = find {
-        let (arrow, value) = match find.field {
-            FindField::Query => ("", ""),
-            FindField::Replace => (" → ", find.replacement.as_str()),
-        };
-        let count = if find.query.is_empty() {
-            String::new()
-        } else if let Some(index) = find.index {
-            format!(" [{}/{}]", index + 1, find.matches.len())
-        } else {
-            format!(" [{}×]", find.matches.len())
-        };
-
-        left_spans.push(Span::styled(
-            format!(
-                " [{}][➤ {}{arrow}{value}█]{count}",
-                find.title(),
-                find.query
-            ),
-            Style::default().fg(yellow).bg(bg),
-        ));
-    } else if let Some(input) = new_file_input {
-        let label = if save_as { "SAVE AS" } else { "NEW FILE" };
-        left_spans.push(Span::styled(
-            format!(" [{label}][➤ {input}█]"),
-            Style::default().fg(yellow).bg(bg),
-        ));
-    } else if let Some(input) = jump_input {
-        left_spans.push(Span::styled(
-            format!(" [JUMP TO][➤ (1-{}): {input}█", tab.editor.len_lines()),
-            Style::default().fg(yellow).bg(bg),
-        ));
-    } else if !status.is_empty() {
-        left_spans.push(Span::styled(
-            format!(" {status} "),
-            Style::default().fg(dim).bg(bg),
-        ));
-    } else {
-        let filename = match tab.path.as_deref() {
-            Some(path) => shorten_path(
-                path,
-                (left_area.width.saturating_sub(22) as usize).clamp(8, 20),
-            ),
-            None => "[No name!]".to_string(),
-        };
-
-        left_spans.push(Span::styled(
-            format!(" [➤] {filename} "),
-            Style::default().fg(dim).bg(bg),
-        ));
-    }
-
-    // show help inner menu holder
-    if show_help {
-        let popup_area = centered_rect(72, 30, frame.area());
-        frame.render_widget(Clear, popup_area);
-
-        let key_style = Style::default().fg(Color::Red).bg(bg);
-        let text_style = Style::default().fg(fg).bg(bg);
-        let help_lines = vec![
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [Esc]", key_style),
-                Span::styled("[➤ Close the operation window ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [y/n]", key_style),
-                Span::styled("[➤ Save all / Discard all on quit ", text_style),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [Ctrl + h]", key_style),
-                Span::styled("[➤ Open the keybinding help menu of promix ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + s]", key_style),
-                Span::styled("[➤ Save working file (asks name if unnamed)", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + q]", key_style),
-                Span::styled("[➤ Quit promix (unsaved never close) ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + a]", key_style),
-                Span::styled("[➤ Select all from working file ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + j]", key_style),
-                Span::styled("[➤ Jump to given line number ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + f]", key_style),
-                Span::styled("[➤ Find & replace (CaSe InSenSiTivE) ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + g]", key_style),
-                Span::styled("[➤ Global find & replace (CaSe InSenSiTivE) ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + e]", key_style),
-                Span::styled(
-                    "[➤ Toggle exact match for find & replace (For both) ",
-                    text_style,
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + o]", key_style),
-                Span::styled("[➤ Open file picker (ALT+o/CTRL+d for folder) ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + n]", key_style),
-                Span::styled("[➤ Create a new file with name ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + w]", key_style),
-                Span::styled("[➤ Close current tab ", text_style),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [Ctrl + c/v]", key_style),
-                Span::styled(
-                    "[➤ Copy & paste selection (for gui and tty both) ",
-                    text_style,
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + y/p]", key_style),
-                Span::styled("[➤ Next & Previous tab ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + z/r]", key_style),
-                Span::styled("[➤ Undo & Redo changes ", text_style),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [TAB / Enter]", key_style),
-                Span::styled(
-                    "[➤ After find hit enter to select and tab for new word ",
-                    text_style,
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(" [F8 / Ctrl + Space]", key_style),
-                Span::styled("[➤ Select form file for TTY/headless promix ", text_style),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(" [Alt + w]", key_style),
-                Span::styled("[➤ Unsplit and make it a tab ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + \\]", key_style),
-                Span::styled("[➤ Vertical split on working tab ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Alt + Arrows]", key_style),
-                Span::styled("[➤ Switch focus between split pane ", text_style),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Ctrl + Shift + \\]", key_style),
-                Span::styled("[➤ Horizontal split on working tab ", text_style),
-            ]),
-        ];
-
-        // help window
-        let help = Paragraph::new(help_lines)
-            .block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(accent))
-                    .title("][KEYBINDINGS]["),
-            )
-            .style(Style::default().bg(bg));
-        frame.render_widget(help, popup_area);
-    }
-
-    frame.render_widget(
-        Paragraph::new(Line::from(left_spans)).style(Style::default().bg(bg)),
-        left_area,
-    );
-
-    frame.render_widget(
-        Paragraph::new(right_line)
-            .alignment(Alignment::Right)
-            .style(Style::default().bg(bg)),
-        right_area,
-    );
-
-    if let Some(picker) = picker {
-        render_picker(frame, picker, frame.area());
-    }
+    let active = restored_active.unwrap_or(0).min(tabs.len() - 1);
+    let mut layout = PaneLayout::new();
+    layout.set_active_tab(active);
+    Some(RestoredSession {
+        tabs,
+        layout,
+        show_hidden,
+        respect_gitignore,
+    })
 }
 
-fn render_picker(frame: &mut Frame, picker: &Picker, area: Rect) {
-    let bg = Color::Rgb(30, 30, 46);
-    let fg = Color::Rgb(205, 214, 244);
-    let dim = Color::Rgb(147, 153, 178);
-    let accent = Color::Rgb(137, 180, 250);
-    let popup_area = centered_rect(100, 30, area);
-    frame.render_widget(Clear, popup_area);
+fn try_restore_session(root: &Path) -> Option<RestoredSession> {
+    let content = state::load_session(root)?;
+    restore_session_from_content(&content)
+}
 
-    if let PickerMode::Folders(fb) = &picker.mode {
-        let cur = fb.current_dir();
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Rgb(249, 226, 175)))
-            .title(format!(
-                "][FIND FOLDER][ {} ][ {} ][",
-                shorten_path(&cur, 48),
-                fb.entries.len()
-            ))
-            .style(Style::default().bg(bg));
-        let inner = block.inner(popup_area);
-        frame.render_widget(block, popup_area);
-
-        let [query_area, list_area, hint_area] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .areas(inner);
-
-        let query_line = Line::from(vec![
-            Span::styled(" ➤ ", Style::default().fg(Color::Rgb(249, 226, 175)).bg(bg)),
-            Span::styled(fb.query.clone(), Style::default().fg(fg).bg(bg)),
-            Span::styled("█", Style::default().fg(Color::Rgb(249, 226, 175)).bg(bg)),
-        ]);
-        frame.render_widget(
-            Paragraph::new(query_line).style(Style::default().bg(bg)),
-            query_area,
-        );
-
-        let visible = list_area.height as usize;
-        let offset = fb.visible_offset(visible).min(fb.entries.len());
-        let end = (offset + visible).min(fb.entries.len());
-
-        let mut lines = Vec::new();
-        for (row, entry) in fb.entries[offset..end].iter().enumerate() {
-            let index = offset + row;
-            let (marker, style) = if index == fb.selected {
-                (
-                    " ➤ ",
-                    Style::default()
-                        .fg(Color::Rgb(17, 17, 27))
-                        .bg(Color::Rgb(249, 226, 175)),
-                )
-            } else {
-                ("   ", Style::default().fg(fg).bg(bg))
-            };
-            lines.push(Line::from(Span::styled(
-                format!("{marker}{}", entry.label),
-                style,
-            )));
-        }
-        if lines.is_empty() {
-            lines.push(Line::from(Span::styled(
-                "  No matching folders",
-                Style::default().fg(dim).bg(bg),
-            )));
-        }
-        frame.render_widget(
-            Paragraph::new(lines).style(Style::default().bg(bg)),
-            list_area,
-        );
-
-        let hint = Line::from(vec![
-            Span::styled(" [⇄][➤ enter] ", Style::default().fg(dim).bg(bg)),
-            // Span::styled(" [←][➤ up] ", Style::default().fg(dim).bg(bg)),
-            Span::styled(" [Enter][➤ Select 🖿 ] ", Style::default().fg(dim).bg(bg)),
-            Span::styled(
-                " [Alt+O / Ctrl+D][➤ Files 🗁 ] ",
-                Style::default().fg(dim).bg(bg),
-            ),
-            Span::styled(" [Esc][➤ close]", Style::default().fg(dim).bg(bg)),
-        ]);
-        frame.render_widget(
-            Paragraph::new(hint).style(Style::default().bg(bg)),
-            hint_area,
-        );
-        return;
-    }
-
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(accent))
-        .title(format!(
-            "][FIND FILE][ {}/{} ][",
-            picker.matched(),
-            picker.total
-        ))
-        .style(Style::default().bg(bg));
-    let inner = block.inner(popup_area);
-    frame.render_widget(block, popup_area);
-    let [query_area, list_area, hint_area] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(1),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
-
-    let query_line = Line::from(vec![
-        Span::styled(" ➤ ", Style::default().fg(accent).bg(bg)),
-        Span::styled(picker.query.clone(), Style::default().fg(fg).bg(bg)),
-        Span::styled("█", Style::default().fg(accent).bg(bg)),
-    ]);
-    frame.render_widget(
-        Paragraph::new(query_line).style(Style::default().bg(bg)),
-        query_area,
-    );
-    let visible = list_area.height as usize;
-    let matched = picker.matched() as usize;
-    let offset = picker.visible_offset(visible).min(matched);
-    let end = (offset + visible).min(matched);
-
-    let snapshot = picker.nucleo.snapshot();
-    let mut lines = Vec::new();
-    for (row, item) in snapshot
-        .matched_items(offset as u32..end as u32)
-        .enumerate()
-    {
-        let index = offset + row;
-        let (marker, style) = if index == picker.selected {
-            (
-                " ➤ ",
-                Style::default().fg(Color::Rgb(17, 17, 27)).bg(accent),
-            )
-        } else {
-            ("   ", Style::default().fg(fg).bg(bg))
-        };
-        lines.push(Line::from(Span::styled(
-            format!("{marker}{}", item.data.display),
-            style,
-        )));
-    }
-    if lines.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "  No matching files",
-            Style::default().fg(dim).bg(bg),
-        )));
-    }
-    frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(bg)),
-        list_area,
-    );
-    let hint = Line::from(vec![
-        Span::styled(" [↑/↓][➤ move] ", Style::default().fg(dim).bg(bg)),
-        Span::styled(" [Enter][➤ open] ", Style::default().fg(dim).bg(bg)),
-        Span::styled(
-            " [Alt+O / Ctrl+D][➤ Folders 🗁 ] ",
-            Style::default().fg(dim).bg(bg),
-        ),
-        Span::styled(" [Esc][➤ close]", Style::default().fg(dim).bg(bg)),
-    ]);
-    frame.render_widget(
-        Paragraph::new(hint).style(Style::default().bg(bg)),
-        hint_area,
-    );
+fn promixengine(
+    terminal: &mut DefaultTerminal,
+    root: PathBuf,
+    file: Option<PathBuf>,
+    open_picker: bool,
+) -> std::io::Result<()> {
+    app::run(terminal, root, file, open_picker)
 }
 
 // center widow creator function
