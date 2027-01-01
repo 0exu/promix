@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 // syntax highlighg library
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -17,7 +18,9 @@ use two_face::re_exports::syntect::highlighting::{
     FontStyle, HighlightState, Style as SynStyle, Theme,
 };
 use two_face::re_exports::syntect::parsing::{ParseState, SyntaxSet};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::gitdiff::{GitLineKind, GitMarkers};
 
 const TAB_LEN: usize = 4;
 const MAX_UNDO: usize = 100;
@@ -29,6 +32,14 @@ const SELECTION_BG: Color = Color::LightBlue;
 const SEARCH_BG: Color = Color::Rgb(249, 226, 175);
 const SEARCH_FG: Color = Color::Rgb(17, 17, 27);
 const BRACKET_BG: Color = Color::Rgb(69, 71, 90);
+const GIT_ADD_FG: Color = Color::Rgb(166, 227, 161);
+const GIT_MOD_FG: Color = Color::Rgb(137, 180, 250);
+const GIT_DEL_FG: Color = Color::Rgb(243, 139, 168);
+const GIT_ADD_LINE_BG: Color = Color::Rgb(34, 50, 43);
+const GIT_MOD_LINE_BG: Color = Color::Rgb(38, 44, 64);
+const GIT_MOD_WORD_BG: Color = Color::Rgb(50, 68, 105);
+
+static NEXT_EDITOR_ID: AtomicU64 = AtomicU64::new(1);
 
 // Implementing the syntax highlighting
 const SYNTAX_CHECKPOINT: usize = 64;
@@ -211,6 +222,10 @@ pub struct Editor {
     auto_indent: bool,
     select_mode: bool,
     read_only: bool,
+    instance_id: u64,
+    revision: u64,
+    git_gutter: bool,
+    git_markers: Option<GitMarkers>,
 }
 
 impl Editor {
@@ -235,7 +250,47 @@ impl Editor {
             auto_indent: true,
             select_mode: false,
             read_only: false,
+            instance_id: NEXT_EDITOR_ID.fetch_add(1, Ordering::Relaxed),
+            revision: 0,
+            git_gutter: false,
+            git_markers: None,
         }
+    }
+
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn len_bytes(&self) -> usize {
+        self.rope.len_bytes()
+    }
+
+    pub fn set_git_gutter(&mut self, enabled: bool) {
+        self.git_gutter = enabled;
+    }
+
+    pub fn git_gutter_enabled(&self) -> bool {
+        self.git_gutter
+    }
+
+    pub fn set_git_markers(&mut self, markers: GitMarkers) {
+        self.git_markers = (!markers.is_empty()).then_some(markers);
+    }
+
+    pub fn clear_git_markers(&mut self) {
+        self.git_markers = None;
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn gutter_width(&self) -> usize {
+        num_digits(self.len_lines()) + 1 + usize::from(self.git_gutter)
     }
 
     pub fn set_read_only(&mut self, read_only: bool) {
@@ -265,6 +320,8 @@ impl Editor {
         self.search_matches.clear();
         self.last_edit = None;
         self.select_mode = false;
+        self.git_markers = None;
+        self.bump_revision();
         if let Some(cache) = self.syntax.as_mut() {
             cache.reset(self.rope.len_lines());
         }
@@ -470,7 +527,7 @@ impl Editor {
             return None;
         }
 
-        let gutter_width = num_digits(self.len_lines()) + 1;
+        let gutter_width = self.gutter_width();
         let row = (position.y - area.y) as usize;
         let line = (scroll_top + row).min(self.len_lines().saturating_sub(1));
         let x = (position.x - area.x) as usize;
@@ -588,7 +645,7 @@ impl Editor {
             return;
         }
 
-        let gutter_width = num_digits(self.len_lines()) + 1;
+        let gutter_width = self.gutter_width();
         let content_width = (area.width as usize).saturating_sub(gutter_width);
         let height = area.height as usize;
 
@@ -704,6 +761,7 @@ impl Editor {
         self.select_mode = false;
         self.last_edit = Some((EditKind::Other, Instant::now()));
         self.follow_cursor = true;
+        self.bump_revision();
         if let Some(cache) = self.syntax.as_mut() {
             let line = self
                 .rope
@@ -726,6 +784,7 @@ impl Editor {
         self.select_mode = false;
         self.last_edit = Some((EditKind::Other, Instant::now()));
         self.follow_cursor = true;
+        self.bump_revision();
         if let Some(cache) = self.syntax.as_mut() {
             cache.reset(self.rope.len_lines());
         }
@@ -945,6 +1004,7 @@ impl Editor {
         self.preferred_col = None;
         self.last_edit = Some((kind, Instant::now()));
         self.follow_cursor = true;
+        self.bump_revision();
         true
     }
 
@@ -992,6 +1052,7 @@ impl Editor {
         self.preferred_col = None;
         self.last_edit = Some((EditKind::Other, Instant::now()));
         self.follow_cursor = true;
+        self.bump_revision();
         true
     }
 
@@ -1072,6 +1133,7 @@ impl Editor {
             self.anchor = None;
             self.preferred_col = None;
             self.last_edit = Some((EditKind::Delete, Instant::now()));
+            self.bump_revision();
             return true;
         }
 
@@ -1089,6 +1151,7 @@ impl Editor {
         self.anchor = None;
         self.preferred_col = None;
         self.last_edit = Some((EditKind::Delete, Instant::now()));
+        self.bump_revision();
         true
     }
 
@@ -1118,6 +1181,7 @@ impl Editor {
         self.anchor = None;
         self.preferred_col = None;
         self.last_edit = Some((EditKind::Delete, Instant::now()));
+        self.bump_revision();
         true
     }
 
@@ -1152,6 +1216,7 @@ impl Editor {
         self.anchor = None;
         self.preferred_col = None;
         self.last_edit = Some((EditKind::Other, Instant::now()));
+        self.bump_revision();
         true
     }
 
@@ -1185,6 +1250,7 @@ impl Editor {
         self.anchor = None;
         self.preferred_col = None;
         self.last_edit = Some((EditKind::Other, Instant::now()));
+        self.bump_revision();
         true
     }
 
@@ -1195,6 +1261,7 @@ impl Editor {
         self.rope.remove(range.clone());
         self.cursor = range.start;
         self.anchor = None;
+        self.bump_revision();
         true
     }
 
@@ -1256,6 +1323,7 @@ impl Editor {
         self.last_edit = None;
         self.follow_cursor = true;
         self.select_mode = false;
+        self.bump_revision();
         if let Some(cache) = self.syntax.as_mut() {
             cache.reset(self.rope.len_lines());
         }
@@ -1495,8 +1563,46 @@ impl Editor {
         } else {
             Style::default().fg(LINE_NUMBER_FG)
         };
-        let number = format!("{:>width$} ", line_idx + 1, width = gutter_width - 1);
-        let mut spans = vec![Span::styled(number, gutter_style)];
+        let git = self.git_markers.as_ref();
+        let git_kind = git.and_then(|markers| markers.kind(line_idx));
+        let git_changed = git.and_then(|markers| markers.changed_ranges(line_idx));
+        let git_deletion = git.and_then(|markers| markers.deletion(line_idx));
+        let line_bg = if is_cursor_line {
+            Some(CURSOR_LINE_BG)
+        } else {
+            git_kind.and_then(git_kind_bg)
+        };
+        let mut spans = Vec::with_capacity(4);
+        if self.git_gutter {
+            let digits = gutter_width.saturating_sub(2);
+            spans.push(Span::styled(
+                format!("{:>width$}", line_idx + 1, width = digits),
+                gutter_style,
+            ));
+            let (sign, color) = match git_kind {
+                Some(GitLineKind::Added) => ('+', GIT_ADD_FG),
+                Some(GitLineKind::Modified) => ('~', GIT_MOD_FG),
+                Some(GitLineKind::None) | None => match git_deletion {
+                    Some(deletion) if deletion.top => ('‾', GIT_DEL_FG),
+                    Some(_) => ('_', GIT_DEL_FG),
+                    None => (' ', LINE_NUMBER_FG),
+                },
+            };
+            let sign_style = if sign == ' ' {
+                gutter_style
+            } else if is_cursor_line {
+                Style::default().fg(color).bg(CURSOR_LINE_BG)
+            } else {
+                Style::default().fg(color)
+            };
+            let mut sign_text = String::with_capacity(2);
+            sign_text.push(sign);
+            sign_text.push(' ');
+            spans.push(Span::styled(sign_text, sign_style));
+        } else {
+            let number = format!("{:>width$} ", line_idx + 1, width = gutter_width - 1);
+            spans.push(Span::styled(number, gutter_style));
+        }
 
         let slice = self.rope.line(line_idx);
         let line_start = self.rope.line_to_char(line_idx);
@@ -1524,6 +1630,7 @@ impl Editor {
         let mut emitted = 0usize;
         let mut char_idx = 0usize;
         let mut syntax_idx = 0usize;
+        let mut changed_idx = 0usize;
 
         for c in slice.chars() {
             if char_idx >= content_len || c == '\n' || c == '\r' {
@@ -1532,6 +1639,14 @@ impl Editor {
             while syntax_idx < syntax.len() && syntax[syntax_idx].0.end <= char_idx {
                 syntax_idx += 1;
             }
+            if let Some(ranges) = git_changed {
+                while changed_idx < ranges.len() && ranges[changed_idx].end <= char_idx {
+                    changed_idx += 1;
+                }
+            }
+            let in_changed = git_changed.is_some_and(|ranges| {
+                changed_idx < ranges.len() && ranges[changed_idx].start <= char_idx
+            });
 
             let width = if c == '\t' {
                 TAB_LEN - (x % TAB_LEN)
@@ -1547,8 +1662,11 @@ impl Editor {
             }
             let absolute_idx = line_start + char_idx;
             let mut style = Style::default();
-            if is_cursor_line {
-                style = style.bg(CURSOR_LINE_BG);
+            if let Some(bg) = line_bg {
+                style = style.bg(bg);
+            }
+            if in_changed {
+                style = style.bg(GIT_MOD_WORD_BG);
             }
             if let Some((range, syntax_style)) = syntax.get(syntax_idx)
                 && range.contains(&char_idx)
@@ -1634,6 +1752,27 @@ impl Editor {
             emitted += 1;
         }
 
+        // Show how many baseline lines were removed at this position as a
+        // compact inline decoration at the end of the anchor line.
+        if let Some(deletion) = git_deletion
+            && deletion.count > 0
+        {
+            let hint = format!(" ⋯ -{}", deletion.count);
+            let hint_width = UnicodeWidthStr::width(hint.as_str());
+            if emitted + hint_width <= content_width {
+                let mut style = Style::default().fg(GIT_DEL_FG);
+                if let Some(bg) = line_bg {
+                    style = style.bg(bg);
+                }
+                if buf_style != Some(style) {
+                    flush_span(&mut buf, &mut buf_style, &mut spans);
+                    buf_style = Some(style);
+                }
+                buf.push_str(&hint);
+                emitted += hint_width;
+            }
+        }
+
         // Paint the rest of the line so the cursor-line highlight and
         // multi-line selections both reach the right edge.
         if emitted < content_width {
@@ -1642,10 +1781,8 @@ impl Editor {
                 .unwrap_or(false);
             let fill_style = if selection_fill {
                 Some(Style::default().bg(SELECTION_BG))
-            } else if is_cursor_line {
-                Some(Style::default().bg(CURSOR_LINE_BG))
             } else {
-                None
+                line_bg.map(|bg| Style::default().bg(bg))
             };
             if let Some(fill_style) = fill_style {
                 if buf_style != Some(fill_style) {
@@ -1700,6 +1837,14 @@ fn dedent(indent: &str) -> String {
         let spaces = indent.chars().rev().take_while(|c| *c == ' ').count();
         let remove = spaces.min(TAB_LEN);
         indent[..indent.len() - remove].to_string()
+    }
+}
+
+fn git_kind_bg(kind: GitLineKind) -> Option<Color> {
+    match kind {
+        GitLineKind::Added => Some(GIT_ADD_LINE_BG),
+        GitLineKind::Modified => Some(GIT_MOD_LINE_BG),
+        GitLineKind::None => None,
     }
 }
 

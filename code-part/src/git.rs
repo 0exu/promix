@@ -1,7 +1,8 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitEntry {
@@ -68,17 +69,21 @@ impl GitCommit {
     }
 }
 
-fn run_git(root: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
+fn git_command(root: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .arg("--no-pager")
         .arg("-C")
         .arg(root)
-        .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
-    let output = command
+    command
+}
+
+fn run_git(root: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
+    let output = git_command(root)
+        .args(args)
         .output()
         .map_err(|e| format!("git unavailable: {e}"))?;
     if output.status.success() {
@@ -90,6 +95,34 @@ fn run_git(root: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
         } else {
             Err(stderr)
         }
+    }
+}
+
+fn run_git_limited(root: &Path, args: &[&OsStr], limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut child = git_command(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git unavailable: {e}"))?;
+    let mut out = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let mut reader = stdout.take(limit as u64 + 1);
+        reader
+            .read_to_end(&mut out)
+            .map_err(|e| format!("git read failed: {e}"))?;
+    }
+    if out.len() > limit {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(None);
+    }
+    let status = child.wait().map_err(|e| format!("git wait failed: {e}"))?;
+    if status.success() {
+        Ok(Some(out))
+    } else {
+        Err(format!("git exited with {status}"))
     }
 }
 
@@ -107,6 +140,121 @@ pub fn repo_root(workspace: &Path) -> Result<PathBuf, String> {
         return Err("not a git repository".to_string());
     }
     Ok(PathBuf::from(trimmed))
+}
+
+/// Index-side baseline used for in-buffer change decorations. The editor's
+/// working buffer is compared with the staged version of the file (`git show
+/// :<path>`), matching VS Code/gitsigns' default index baseline.
+pub enum IndexBaseline {
+    Text(String),
+    Untracked,
+    Ignored,
+    Skip,
+}
+
+fn git_relative_path(repo_root: &Path, path: &Path) -> Option<OsString> {
+    let rel = match path.strip_prefix(repo_root) {
+        Ok(rel) => rel.to_path_buf(),
+        Err(_) => {
+            let resolved_path = fs::canonicalize(path).ok()?;
+            let resolved_root = fs::canonicalize(repo_root).ok()?;
+            resolved_path
+                .strip_prefix(&resolved_root)
+                .ok()?
+                .to_path_buf()
+        }
+    };
+    let mut out = OsString::new();
+    let mut parts = 0usize;
+    for component in rel.components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        if parts > 0 {
+            out.push("/");
+        }
+        out.push(part);
+        parts += 1;
+    }
+    (parts > 0).then_some(out)
+}
+
+fn normalize_baseline_text(mut text: String) -> String {
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    if text.contains('\r') {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+            } else {
+                out.push(c);
+            }
+        }
+        text = out;
+    }
+    text
+}
+
+pub fn index_baseline(repo_root: &Path, path: &Path, max_bytes: usize) -> IndexBaseline {
+    let Some(rel) = git_relative_path(repo_root, path) else {
+        return IndexBaseline::Skip;
+    };
+    let mut spec = OsString::from(":");
+    spec.push(&rel);
+    match run_git_limited(
+        repo_root,
+        &[OsStr::new("show"), spec.as_os_str()],
+        max_bytes,
+    ) {
+        Ok(Some(bytes)) => {
+            if bytes.contains(&0) {
+                IndexBaseline::Skip
+            } else {
+                match String::from_utf8(bytes) {
+                    Ok(text) => IndexBaseline::Text(normalize_baseline_text(text)),
+                    Err(_) => IndexBaseline::Skip,
+                }
+            }
+        }
+        Ok(None) => IndexBaseline::Skip,
+        Err(_) => {
+            // The path is not in the index as stage 0. It may be an untracked
+            // file or a tracked path with unresolved merge stages.
+            let tracked = run_git(
+                repo_root,
+                &[
+                    OsStr::new("ls-files"),
+                    OsStr::new("--error-unmatch"),
+                    OsStr::new("--"),
+                    rel.as_os_str(),
+                ],
+            )
+            .is_ok();
+            if tracked {
+                IndexBaseline::Skip
+            } else if run_git(
+                repo_root,
+                &[
+                    OsStr::new("check-ignore"),
+                    OsStr::new("-q"),
+                    OsStr::new("--"),
+                    rel.as_os_str(),
+                ],
+            )
+            .is_ok()
+            {
+                IndexBaseline::Ignored
+            } else {
+                IndexBaseline::Untracked
+            }
+        }
+    }
 }
 
 pub fn status(workspace: &Path) -> Result<GitStatus, String> {

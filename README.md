@@ -4,7 +4,7 @@
 
 **A Fast, Secure, and Cross-Platform Terminal Text Editor Built in Pure Rust**
 
-[![Version](https://img.shields.io/badge/version-v0.4.1--beta-blue?style=flat-square)](https://github.com/0exu/promix)
+[![Version](https://img.shields.io/badge/version-v0.4.2--beta-blue?style=flat-square)](https://github.com/0exu/promix)
 [![Language](https://img.shields.io/badge/Rust-Edition%202024-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-BSD%203--Clause-green?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey?style=flat-square)](#quick-start)
@@ -43,11 +43,11 @@
 - **Find, Replace & Project-Wide Search** — Live in-buffer find/replace (`Ctrl+F` / `Ctrl+G`) with case (`Ctrl+E`), regex (`Ctrl+R`), and whole-word (`Ctrl+B`) toggles, replace-current/advance (`Enter`), and replace-all (`Alt+Enter`). Project-wide search/replace (`F3` / `Ctrl+Shift+F`) runs in a background, bounded, cancellable scanner that respects `.gitignore` and hidden-file settings; replacements are line-based and confirmed per file. Prompt paste works in every prompt and modal, and regex errors are shown inline.
 - **Editor Polish & Command Palette** — Toggle line comments (`Alt+C`), duplicate lines (`Alt+D`), move lines up/down (`Alt+Shift+↑/↓`), and trim trailing whitespace (`Alt+T`). Press `F1` / `Alt+P` (or `Ctrl+Shift+P`) for a fuzzy command palette with monochrome Unicode-icon rows (`[icon][➤ label]`) covering file/editor/encoding/session/git actions plus recent files (`Recent 1..10`). No config files, custom themes, or keybinding editors are required.
 - **Workspace Navigation (`nucleo`)** — Background, capped, cancellable fuzzy file scanning with safe symlink handling (no traversal loops or root escapes), `.gitignore`-aware filtering, and `Alt+H` / `Alt+I` toggles for hidden files and ignore rules. The built-in folder browser (`Alt+O` / `Ctrl+D` inside the picker) switches workspace roots live across `~/`, relative, absolute, and Windows drive paths.
-- **Git Integration** — Works with the system `git` CLI (no extra dependency): branch and change count in the status bar, a Git status panel (`d` diff, `s`/`S` stage/all, `u`/`U` unstage/all, `x` discard, `c` commit, `b` branches, `l` history, `r` refresh, `Enter` open), branch switching/creation, commit history/diff browsing, and palette actions for every workflow step.
+- **Git Integration** — Works with the system `git` CLI (no extra dependency): branch and change count in the status bar, a Git status panel (`d` diff, `s`/`S` stage/all, `u`/`U` unstage/all, `x` discard, `c` commit, `b` branches, `l` history, `r` refresh, `Enter` open), branch switching/creation, commit history/diff browsing, and palette actions for every workflow step. Inside a repository, open buffers also show live **in-buffer change markers** against the Git index: a one-cell gutter sign column (`+` added, `~` modified, `_`/`‾` deleted, `⋯ -N` deletion counts), subtle line tints, inline word-change highlights on modified lines, background debounced diffing, and a palette **Toggle Git change markers** switch.
 - **Session Persistence & Recent Files** — Per-workspace sessions save open named tabs with cursor/scroll positions and picker preferences under the platform state directory (override with `PROMIX_STATE_DIR`). Recent files are persisted and exposed in the palette; **Save session**, **List sessions** (restore/delete saved workspace sessions), and **Clear saved session** are available from the palette.
 - **Recursive Split Panes (`SplitNode`)** — Split vertically (`Ctrl+\` or legacy `Ctrl+4`) and horizontally (`Ctrl+Shift+\` or `Ctrl+|`) into nested 50/50 panes. Move focus spatially with `Alt + Arrow` or left-click, and close only the focused pane with `Alt + W`.
 - **Smart Auto-Pairs & Auto-Indentation** — Extension-aware auto-closing for `()`, `[]`, `{}`, `""`, and `''` (selection wrapping, over-typing, smart apostrophe) plus 4-space nested indentation and empty-block splitting.
-- **Modern Editing & Navigation** — Word-wise movement/deletion, `Shift+Arrow` / `Ctrl+Up`/`Down` / `Ctrl+A` selection, TTY-friendly Select Mode (`F8` / `Ctrl+Space`), mouse selection, 2D mouse-wheel scrolling, and `Ctrl+J` jump-to-line.
+- **Modern Editing & Navigation** — Word-wise movement/deletion, `Shift+Arrow` / `Ctrl+Up`/`Down` / `Ctrl+A` selection, TTY-friendly Select Mode (`F8` / `Ctrl+Space`), mouse selection, faster 2D mouse-wheel/touchpad scrolling (editor, picker, and Git diff viewer), and `Ctrl+J` jump-to-line.
 - **3-Tier Clipboard Integration (`AppClipboard`)** — Native OS clipboard (`arboard`), Base64 **OSC 52** escapes over SSH/`tmux`/`screen`, and an in-process fallback, plus bracketed-paste support in the editor and all prompts/modals. Streamed key-by-key paste input (such as Windows Terminal/conhost) is coalesced into one literal insertion with a single undo step, bypassing auto-pairs/auto-indentation and per-key redraws.
 - **Safety & Terminal Polish** — Line-number gutter, active-line highlight, dual-zone status bar (`[RO]`, encoding/line-ending, dirty `🌿`, branch/changes), 4-second auto-expiring status messages, live clock, dirty-checked redraw loop, and RAII terminal restoration on exit or panic.
 
@@ -220,7 +220,7 @@ promix <file_name>
 | `Enter` | Run selected command / open recent file |
 | `Esc` | Close palette |
 
-Palette rows show a monochrome Unicode icon and arrow marker (`[icon][➤ label]`). Actions include New file, Open file picker, Save, Save As, Save All, Reload from disk, Toggle read-only, Cycle encoding, Cycle line-ending, Toggle preserve permissions, Toggle save backups, Restore backup, Trim trailing whitespace, Toggle line comment, Duplicate line, Move line up/down, Reopen closed tab, Project search & replace, Git status/diff/stage/unstage/stage all/unstage all/commit/branches/history/discard, Save session, List sessions, Clear saved session, Show keybindings, Quit, and `Recent 1..10`.
+Palette rows show a monochrome Unicode icon and arrow marker (`[icon][➤ label]`). Actions include New file, Open file picker, Save, Save As, Save All, Reload from disk, Toggle read-only, Cycle encoding, Cycle line-ending, Toggle preserve permissions, Toggle save backups, Restore backup, Trim trailing whitespace, Toggle line comment, Duplicate line, Move line up/down, Reopen closed tab, Project search & replace, Git status/diff/toggle change markers/stage/unstage/stage all/unstage all/commit/branches/history/discard, Save session, List sessions, Clear saved session, Show keybindings, Quit, and `Recent 1..10`.
 
 ### Git Integration (via `git` CLI)
 
@@ -232,9 +232,12 @@ Palette rows show a monochrome Unicode icon and arrow marker (`[icon][➤ label]
 | Git branches panel | `Enter` / `n` / `r` / `Esc` | Switch branch / Create new branch / Refresh / Close |
 | Git history panel | `Enter` / `r` / `Esc` | View commit diff / Refresh / Close |
 | Diff view | `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End`, `Esc` | Scroll / close |
+| Diff view | Mouse wheel / touchpad scroll | Scroll diff lines (`±3` lines per tick) |
 | Commit / branch prompts | `Type` / paste, `Enter`, `Esc` | Enter commit message or branch name / confirm / cancel |
 | Discard prompt | `y`/`Enter`, `n`/`Esc` | Confirm or cancel discarding selected file changes |
 | Palette | Git status, diff/stage/unstage/stage all/unstage all, commit, branches, history, discard current file | Actions hidden outside a Git repository |
+| Palette | Toggle Git change markers | Show or hide in-buffer gutter signs, tints, word highlights, and deletion hints |
+| Editor gutter (in repo) | `+` / `~` / `_` or `‾` | Added / modified / deleted baseline lines (compared to Git index) |
 
 ### Fuzzy File Finder & Folder Browser (`Ctrl + O`)
 
@@ -244,6 +247,7 @@ Palette rows show a monochrome Unicode icon and arrow marker (`[icon][➤ label]
 | `Alt + O` / `Ctrl + D` | Toggle between **Files** and **Folders** mode |
 | `Alt + H` / `Alt + I` | Toggle hidden-file scanning / `.gitignore` filtering |
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
+| Mouse wheel / touchpad scroll | Move selection up / down (`±2` items per tick) |
 | `PgUp` / `PgDn` / `Home` / `End` | Jump across results |
 | `Ctrl + U` | Clear search query |
 | `Enter` | Open selected file (or set highlighted folder as workspace root in folder mode) |
@@ -266,7 +270,7 @@ Palette rows show a monochrome Unicode icon and arrow marker (`[icon][➤ label]
 | **Search Engine** | `regex` `1` | Literal/regex, case, and whole-word search/replace for buffer and project search |
 | **Unicode Metrics** | `unicode-width` `0.2` | Accurate cell widths for tabs, UTF-8, and mouse clicks |
 | **Clipboard** | `arboard` `3` + `base64` `0.23.1` | Native clipboard with OSC 52 terminal fallback, bracketed paste & streamed-paste coalescing |
-| **Git Integration** | System `git` CLI | Status, branch awareness, diff, stage/unstage (single/all), commit, discard, branches, history (no extra crate) |
+| **Git Integration** | System `git` CLI + built-in diff engine | Status, branch awareness, diff, stage/unstage (single/all), commit, discard, branches, history, and background in-buffer index markers (no extra crate) |
 | **Clock & Diagnostics** | `time` `0.3` + `color-eyre` `0.6.5` | Local 12-hour clock & structured panic hooks |
 
 ---
@@ -286,6 +290,7 @@ promix/
 │       ├── storage.rs      # Guarded load, encodings/line endings, atomic saves, backups & file stamps
 │       ├── workspace.rs    # Async capped scanner, .gitignore filtering, containment & project search
 │       ├── git.rs          # System git CLI integration (status/branch/diff/stage/unstage/commit/discard/branches/history)
+│       ├── gitdiff.rs      # Background index-baseline diff engine, marker model & LRU cache
 │       └── state.rs        # Workspace sessions and recent-file persistence
 ├── Documentation/          # User guide and detailed documentation
 ├── setup-promix/           # Linux & Windows installers, updaters (promix-update) & .desktop entry
@@ -306,6 +311,7 @@ promix/
 | **Project search (`F3`)** | `2 MiB` per file / `5,000` matches (line-by-line; regex `$1` captures supported) |
 | **In-buffer find (`Ctrl+F`/`G`)** | `20,000` matches / `4,000,000` chars (`120 ms` debounce; replacement inserted literally) |
 | **Backups & atomic save** | `.<name>.promix.bak` in target folder; temp-write + `fsync` + rename (`swap` file on Windows) |
+| **In-buffer Git markers** | Index baseline (`git show :<path>`); `8 MiB` / `400,000` lines per file; `200 ms` debounce; background worker; baseline LRU `64` files / `64 MiB`; ignored/binary/UTF-16/conflicted/oversized files skip markers |
 | **Sessions & recent files** | `$PROMIX_STATE_DIR` → `~/.local/state/promix` (Linux) or `%LOCALAPPDATA%\Promix` (Windows); 20 recent files (10 in palette), last 20 closed tabs |
 
 > **Note:** Startup session restore reopens saved named tabs with cursor/scroll offsets and picker flags when launching on a directory; split pane layouts and lazy/unnamed buffers are not persisted.
@@ -337,6 +343,7 @@ promix/
 - [x] **v0.4.0-beta UI polish:** `[KEYBINDINGS]` help overlay now uses a responsive two-column layout with a vertical divider, balanced/wrapped entries, and keyboard scrolling fallback on very small terminals; picker footer keybinding hints are split into a move/open/close row plus an Alt+ hint row with `[Alt+H][➤ hidden]` beside `[Alt+I][➤ .gitignore]`, a `├────┤` divider separates the list from the footer, folder picker titles shorten dynamically, and command palette rows show monochrome Unicode icons (`[icon][➤ label]`)
 - [x] **v0.4.0-beta hardening & workflow update:** Guarded file loading (64 MiB cap, UTF-8/UTF-8 BOM/UTF-16 LE/BE, reject binary/invalid UTF-8 without binding path), atomic temp-write + `fsync` + rename saves with permission preservation, `.promix.bak` backups/restore, external-change detection (reload/keep local), overwrite and dirty-close confirmations, encodings/line endings, read-only mode, Save All, reopen closed tab, recent files, per-workspace session persistence, lazy new-file creation, workspace-root path containment (no absolute/`..`/symlink escape), background capped/cancellable `.gitignore`-aware file scanning and project search/replace, find regex/whole-word/case toggles + replace current/all + prompt paste across prompts, bracket matching, comment toggle, duplicate/move line, trim trailing whitespace, command palette with monochrome Unicode icons, Save/List sessions, system-`git` integration (status/branch/diff/stage/unstage/stage-all/unstage-all/commit/discard/branch switch/create/history), and streamed-paste coalescing for Windows/raw terminals (literal multi-line/tab insert bypassing auto-pairs/indent, one undo step, one redraw)
 - [x] **v0.4.1-beta security & integrity fixes:** Linear-time per-line in-buffer search offset tracking (`find_all()`), symlink-following save refusal (`fs::symlink_metadata()` in `storage::save()`, Unix `dev`/`ino` `FileStamp` checks, canonicalize-once on open/project replace), failed-open path-binding guard (`open_path_in_tabs()` / `App::new()`), Save As conflict guard against overwriting another open tab (`other_tab_index_for_path()` in both prompt and `perform_save_to()`), absolute `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` path in generated `promix-update.cmd`, and fail-closed SHA-256 verification in both `setup-linux.sh` and `promix-update.sh`
+- [x] **v0.4.2-beta:** In-buffer Git change markers against the Git index baseline (`git::index_baseline()` with `run_git_limited()` capped stdout) — editor gutter signs (`+` added, `~` modified, `_`/`‾` deleted), line tints, inline word-change highlights, and `⋯ -N` deletion hints; background `promix-git-diff` worker (`gitdiff.rs`) with `200 ms` debounce, bounded Patience/Myers line & word diff, LRU baseline cache (`64` files / `64 MiB`), `8 MiB`/`400,000`-line limits, precise index-change invalidation, and palette **Toggle Git change markers** (no extra crate); modal mouse-wheel scrolling in the Git diff view (`±3` lines) and File/Folder picker (`±2` items) plus updated editor wheel scrolling (`±2` lines / `±4` cols); and trailing-tab `dedent()` cleanup (`strip_suffix('\t')`)
 
 ### Planned
 - [ ] LSP integration & autosuggestion

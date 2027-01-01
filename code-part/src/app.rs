@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,12 @@ use super::*;
 
 const DISK_POLL: Duration = Duration::from_millis(500);
 const GIT_POLL: Duration = Duration::from_secs(10);
+const GIT_DIFF_DEBOUNCE: Duration = Duration::from_millis(200);
+const GIT_DIFF_POLL: Duration = Duration::from_millis(10);
+const MOUSE_SCROLL_LINES: isize = 2;
+const MOUSE_SCROLL_COLS: isize = 4;
+const DIFF_SCROLL_LINES: isize = 3;
+const PICKER_SCROLL_ITEMS: isize = 2;
 // Windows terminals deliver pasted text as a burst of key events instead of a
 // single Event::Paste (crossterm's Windows backend has no bracketed-paste parser).
 // Coalesce such bursts so pasted text bypasses auto-pairs/auto-indent and is
@@ -146,6 +152,62 @@ fn absorb_paste_event(
     }
 }
 
+struct GitDiffSchedule {
+    desired: Option<gitdiff::DiffKey>,
+    pending: Option<gitdiff::DiffKey>,
+    pending_at: Option<Instant>,
+    in_flight: Option<gitdiff::DiffKey>,
+    applied: Option<gitdiff::DiffKey>,
+}
+
+fn git_baseline_changed(old: Option<&git::GitStatus>, new: Option<&git::GitStatus>) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(old), Some(new)) => {
+            if old.repo_root != new.repo_root || old.branch != new.branch {
+                return true;
+            }
+            // Only index-side entries affect the cached `git show :<path>`
+            // baseline. Worktree-only status changes (e.g. saving a file) do
+            // not require refetching every open tab's baseline.
+            let mut old_iter = old
+                .entries
+                .iter()
+                .filter(|entry| entry.index_status != ' ' && entry.index_status != '?');
+            let mut new_iter = new
+                .entries
+                .iter()
+                .filter(|entry| entry.index_status != ' ' && entry.index_status != '?');
+            loop {
+                match (old_iter.next(), new_iter.next()) {
+                    (None, None) => return false,
+                    (Some(a), Some(b)) if a.rel == b.rel && a.index_status == b.index_status => {}
+                    _ => return true,
+                }
+            }
+        }
+        _ => true,
+    }
+}
+
+fn path_is_in_repo(repo_root: &Path, path: &Path) -> bool {
+    if path.starts_with(repo_root) {
+        return true;
+    }
+    let Ok(root) = fs::canonicalize(repo_root) else {
+        return false;
+    };
+    if let Ok(path) = fs::canonicalize(path) {
+        return path.starts_with(&root);
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = fs::canonicalize(parent)
+    {
+        return parent.join(name).starts_with(&root);
+    }
+    false
+}
+
 struct App {
     root: PathBuf,
     tabs: Vec<Tab>,
@@ -164,6 +226,10 @@ struct App {
     project_search: Option<ProjectSearchState>,
     palette: Option<CommandPalette>,
     git_status: Option<git::GitStatus>,
+    git_decorations: bool,
+    git_baseline_epoch: u64,
+    git_diff_worker: gitdiff::DiffWorker,
+    git_diff_schedules: HashMap<u64, GitDiffSchedule>,
     git_panel: Option<GitPanel>,
     git_branches: Option<GitBranchPanel>,
     branch_prompt: Option<BranchPrompt>,
@@ -273,6 +339,10 @@ impl App {
             project_search: None,
             palette: None,
             git_status,
+            git_decorations: true,
+            git_baseline_epoch: 1,
+            git_diff_worker: gitdiff::DiffWorker::spawn(),
+            git_diff_schedules: HashMap::new(),
             git_panel: None,
             git_branches: None,
             branch_prompt: None,
@@ -439,7 +509,61 @@ impl App {
             let remaining = FIND_DEBOUNCE.saturating_sub(find.last_input.elapsed());
             timeout = timeout.min(remaining.max(Duration::from_millis(5)));
         }
+        if let Some(diff_timeout) = self.git_diff_timeout() {
+            timeout = timeout.min(diff_timeout);
+        }
         timeout
+    }
+
+    fn git_diff_timeout(&self) -> Option<Duration> {
+        // The worker is strictly serial and only one request is dispatched at
+        // a time, so while it is busy we only need to poll for its response.
+        if self
+            .git_diff_schedules
+            .values()
+            .any(|schedule| schedule.in_flight.is_some())
+        {
+            return Some(GIT_DIFF_POLL);
+        }
+        let now = Instant::now();
+        let mut timeout: Option<Duration> = None;
+        let mut pending_due = false;
+        for schedule in self.git_diff_schedules.values() {
+            if schedule.in_flight.is_none()
+                && let (Some(pending), Some(deadline)) = (&schedule.pending, schedule.pending_at)
+                && schedule.desired.as_ref() == Some(pending)
+            {
+                let remaining = deadline.saturating_duration_since(now);
+                if remaining.is_zero() {
+                    pending_due = true;
+                } else {
+                    timeout = Some(timeout.map_or(remaining, |current| current.min(remaining)));
+                }
+            }
+        }
+        if pending_due {
+            timeout = Some(Duration::from_millis(1));
+        }
+        timeout
+    }
+
+    fn apply_git_status(&mut self, new: Option<git::GitStatus>) -> bool {
+        self.apply_git_status_with(new, false)
+    }
+
+    fn apply_git_status_with(
+        &mut self,
+        new: Option<git::GitStatus>,
+        invalidate_baseline: bool,
+    ) -> bool {
+        let baseline_changed =
+            invalidate_baseline || git_baseline_changed(self.git_status.as_ref(), new.as_ref());
+        let status_changed = self.git_status != new;
+        self.git_status = new;
+        if baseline_changed {
+            self.git_baseline_epoch = self.git_baseline_epoch.wrapping_add(1);
+        }
+        status_changed
     }
 
     fn tick(&mut self) -> bool {
@@ -501,8 +625,7 @@ impl App {
         if self.last_git_check.elapsed() >= GIT_POLL {
             self.last_git_check = Instant::now();
             let new = git::status(&self.root).ok();
-            if self.git_status != new {
-                self.git_status = new;
+            if self.apply_git_status(new) {
                 if let Some(panel) = self.git_panel.as_mut() {
                     let len = self
                         .git_status
@@ -517,6 +640,184 @@ impl App {
                 }
                 redraw = true;
             }
+        }
+        redraw |= self.sync_git_diff();
+        redraw
+    }
+
+    fn sync_git_diff(&mut self) -> bool {
+        let mut redraw = false;
+        let now = Instant::now();
+
+        while let Some(response) = self.git_diff_worker.try_recv() {
+            let key = response.key;
+            let Some(schedule) = self.git_diff_schedules.get_mut(&key.editor_id) else {
+                continue;
+            };
+            if schedule.in_flight.as_ref() == Some(&key) {
+                schedule.in_flight = None;
+            }
+            if schedule.desired.as_ref() != Some(&key) {
+                continue;
+            }
+            let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.editor.instance_id() == key.editor_id)
+            else {
+                continue;
+            };
+            if tab.editor.revision() != key.revision
+                || !tab.path.as_ref().is_some_and(|path| path == &key.path)
+            {
+                continue;
+            }
+            match response.markers {
+                Some(markers) => tab.editor.set_git_markers(markers),
+                None => tab.editor.clear_git_markers(),
+            }
+            schedule.applied = Some(key);
+            schedule.pending = None;
+            schedule.pending_at = None;
+            redraw = true;
+        }
+
+        let repo_root = self
+            .git_status
+            .as_ref()
+            .map(|status| status.repo_root.clone());
+        let epoch = self.git_baseline_epoch;
+        let mut desired_keys: Vec<gitdiff::DiffKey> = Vec::new();
+        for tab in self.tabs.iter_mut() {
+            let enabled = self.git_decorations
+                && match (tab.path.as_deref(), repo_root.as_ref()) {
+                    (Some(path), Some(root)) => path_is_in_repo(root, path),
+                    _ => false,
+                };
+            if tab.editor.git_gutter_enabled() != enabled {
+                tab.editor.set_git_gutter(enabled);
+                if !enabled {
+                    tab.editor.clear_git_markers();
+                }
+                redraw = true;
+            }
+            if !enabled {
+                continue;
+            }
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            let Some(root) = repo_root.as_ref() else {
+                continue;
+            };
+            desired_keys.push(gitdiff::DiffKey {
+                editor_id: tab.editor.instance_id(),
+                revision: tab.editor.revision(),
+                epoch,
+                repo_root: root.clone(),
+                path,
+            });
+        }
+        self.git_diff_schedules
+            .retain(|editor_id, _| desired_keys.iter().any(|key| key.editor_id == *editor_id));
+        for key in &desired_keys {
+            let schedule = self
+                .git_diff_schedules
+                .entry(key.editor_id)
+                .or_insert_with(|| GitDiffSchedule {
+                    desired: None,
+                    pending: None,
+                    pending_at: None,
+                    in_flight: None,
+                    applied: None,
+                });
+            if schedule.desired.as_ref() == Some(key) {
+                continue;
+            }
+            let previous = schedule.desired.replace(key.clone());
+            let immediate = schedule.applied.is_none()
+                || previous.as_ref().is_some_and(|prev| {
+                    prev.epoch != key.epoch
+                        || prev.path != key.path
+                        || prev.repo_root != key.repo_root
+                        || prev.editor_id != key.editor_id
+                });
+            if schedule.in_flight.as_ref() == Some(key) || schedule.applied.as_ref() == Some(key) {
+                schedule.pending = None;
+                schedule.pending_at = None;
+            } else {
+                schedule.pending = Some(key.clone());
+                schedule.pending_at = Some(if immediate {
+                    now
+                } else {
+                    now + GIT_DIFF_DEBOUNCE
+                });
+            }
+        }
+
+        // Dispatch one debounced snapshot at a time, active tab first, so a
+        // session with many large files never queues redundant buffers or
+        // blocks input/redraw while the background worker is busy.
+        if self
+            .git_diff_schedules
+            .values()
+            .any(|schedule| schedule.in_flight.is_some())
+        {
+            return redraw;
+        }
+        let active_editor_id = self
+            .tabs
+            .get(self.layout.active_tab())
+            .map(|tab| tab.editor.instance_id());
+        let mut order: Vec<u64> = desired_keys.iter().map(|key| key.editor_id).collect();
+        if let Some(active_id) = active_editor_id
+            && let Some(position) = order.iter().position(|id| *id == active_id)
+        {
+            order.swap(0, position);
+        }
+        for editor_id in order {
+            let due_key = match self.git_diff_schedules.get(&editor_id) {
+                Some(schedule) if schedule.in_flight.is_none() => {
+                    match (&schedule.pending, schedule.pending_at) {
+                        (Some(key), Some(deadline))
+                            if now >= deadline && schedule.desired.as_ref() == Some(key) =>
+                        {
+                            Some(key.clone())
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let Some(key) = due_key else {
+                continue;
+            };
+            let Some(tab_index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.editor.instance_id() == key.editor_id)
+            else {
+                continue;
+            };
+            if self.tabs[tab_index].editor.len_bytes() > gitdiff::MAX_DIFF_BYTES {
+                self.tabs[tab_index].editor.clear_git_markers();
+                if let Some(schedule) = self.git_diff_schedules.get_mut(&editor_id) {
+                    schedule.applied = Some(key);
+                    schedule.pending = None;
+                    schedule.pending_at = None;
+                }
+                redraw = true;
+                // This snapshot needed no worker work; try the next tab.
+                continue;
+            }
+            let text = self.tabs[tab_index].editor.text();
+            self.git_diff_worker.submit(key.clone(), text);
+            if let Some(schedule) = self.git_diff_schedules.get_mut(&editor_id) {
+                schedule.in_flight = Some(key);
+                schedule.pending = None;
+                schedule.pending_at = None;
+            }
+            break;
         }
         redraw
     }
@@ -540,7 +841,18 @@ impl App {
     }
 
     fn refresh_git(&mut self) {
-        self.git_status = git::status(&self.root).ok();
+        self.refresh_git_inner(false);
+    }
+
+    /// Refresh status after an action that mutates the Git index, forcing all
+    /// cached index baselines to be re-read even if porcelain status is unchanged.
+    fn refresh_git_invalidate(&mut self) {
+        self.refresh_git_inner(true);
+    }
+
+    fn refresh_git_inner(&mut self, invalidate_baseline: bool) {
+        let new = git::status(&self.root).ok();
+        self.apply_git_status_with(new, invalidate_baseline);
         self.last_git_check = Instant::now();
         let len = self
             .git_status
@@ -1182,8 +1494,39 @@ impl App {
         }
     }
 
+    fn handle_modal_scroll(&mut self, kind: MouseEventKind) -> bool {
+        let (vertical, horizontal) = match kind {
+            MouseEventKind::ScrollUp => (-1isize, false),
+            MouseEventKind::ScrollDown => (1, false),
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => (0, true),
+            _ => return false,
+        };
+        if let Some(view) = self.diff_view.as_mut() {
+            if !horizontal {
+                let max_scroll = view.lines.len().saturating_sub(1) as isize;
+                view.scroll = (view.scroll as isize + vertical * DIFF_SCROLL_LINES)
+                    .clamp(0, max_scroll) as usize;
+            }
+            return true;
+        }
+        if let Some(picker) = self.picker.as_mut() {
+            if !horizontal {
+                let delta = vertical * PICKER_SCROLL_ITEMS;
+                if picker.is_folder_mode() {
+                    if let PickerMode::Folders(fb) = &mut picker.mode {
+                        fb.move_selection(delta);
+                    }
+                } else {
+                    picker.move_selection(delta);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
     fn handle_mouse(&mut self, mouse: event::MouseEvent) {
-        if self.has_modal() {
+        if self.handle_modal_scroll(mouse.kind) || self.has_modal() {
             return;
         }
         let position = Position::new(mouse.column, mouse.row);
@@ -1230,10 +1573,10 @@ impl App {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {}
-            MouseEventKind::ScrollUp => self.tabs[active].editor.scroll_lines(-1),
-            MouseEventKind::ScrollDown => self.tabs[active].editor.scroll_lines(1),
-            MouseEventKind::ScrollLeft => self.tabs[active].editor.scroll_cols(-3),
-            MouseEventKind::ScrollRight => self.tabs[active].editor.scroll_cols(3),
+            MouseEventKind::ScrollUp => self.tabs[active].editor.scroll_lines(-MOUSE_SCROLL_LINES),
+            MouseEventKind::ScrollDown => self.tabs[active].editor.scroll_lines(MOUSE_SCROLL_LINES),
+            MouseEventKind::ScrollLeft => self.tabs[active].editor.scroll_cols(-MOUSE_SCROLL_COLS),
+            MouseEventKind::ScrollRight => self.tabs[active].editor.scroll_cols(MOUSE_SCROLL_COLS),
             _ => {}
         }
     }
@@ -2137,7 +2480,7 @@ impl App {
             .unwrap_or(0);
         match key.code {
             KeyCode::Char('r') if plain => {
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             KeyCode::Up => {
                 if let Some(panel) = self.git_panel.as_mut() {
@@ -2230,7 +2573,7 @@ impl App {
                 if let Some(panel) = self.git_panel.as_mut() {
                     panel.error = None;
                 }
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             Err(error) => {
                 self.status.set(format!("[GIT][➤ {error}]"));
@@ -2253,7 +2596,7 @@ impl App {
                 if let Some(panel) = self.git_panel.as_mut() {
                     panel.error = None;
                 }
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             Err(error) => {
                 self.status.set(format!("[GIT][➤ {error}]"));
@@ -2332,7 +2675,7 @@ impl App {
                     if let Some(panel) = self.git_panel.as_mut() {
                         panel.error = None;
                     }
-                    self.refresh_git();
+                    self.refresh_git_invalidate();
                 }
                 Err(error) => {
                     self.status.set(format!("[GIT][➤ {error}]"));
@@ -2485,7 +2828,7 @@ impl App {
                 match git::switch_branch(&repo_root, &branch.name) {
                     Ok(message) => {
                         self.status.set(message);
-                        self.refresh_git();
+                        self.refresh_git_invalidate();
                         self.reload_git_branches();
                     }
                     Err(error) => {
@@ -2534,7 +2877,7 @@ impl App {
                     Ok(message) => {
                         self.branch_prompt = None;
                         self.status.set(message);
-                        self.refresh_git();
+                        self.refresh_git_invalidate();
                         self.reload_git_branches();
                         if let Some(panel) = self.git_branches.as_mut() {
                             panel.selected = panel
@@ -2898,7 +3241,7 @@ impl App {
                 if let Some(panel) = self.git_panel.as_mut() {
                     panel.error = None;
                 }
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             Err(error) => {
                 self.status.set(format!("[GIT][➤ {error}]"));
@@ -2921,7 +3264,7 @@ impl App {
                 if let Some(panel) = self.git_panel.as_mut() {
                     panel.error = None;
                 }
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             Err(error) => {
                 self.status.set(format!("[GIT][➤ {error}]"));
@@ -3420,7 +3763,7 @@ impl App {
         match git::stage(&status.repo_root, &path) {
             Ok(message) => {
                 self.status.set(message);
-                self.refresh_git();
+                self.refresh_git_invalidate();
             }
             Err(error) => self.status.set(format!("[GIT][➤ {error}]")),
         }
@@ -3513,6 +3856,14 @@ impl App {
             }
             PaletteAction::GitStatus => self.open_git_status_panel(),
             PaletteAction::GitDiff => self.open_git_diff_for_active(),
+            PaletteAction::ToggleGitMarkers => {
+                self.git_decorations = !self.git_decorations;
+                self.status.set(if self.git_decorations {
+                    "[GIT][➤ Change markers on]"
+                } else {
+                    "[GIT][➤ Change markers off]"
+                });
+            }
             PaletteAction::GitStage => self.stage_active_file(),
             PaletteAction::GitUnstage => self.unstage_active_file(),
             PaletteAction::GitCommit => self.open_commit_prompt(),

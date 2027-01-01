@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.4.1-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause
+> **Version:** `v0.4.2-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -170,7 +170,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.4.1-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.4.2-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -218,9 +218,9 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
 
 ### B. Editor Viewport (Center Area)
 - **Rounded Frame & Split Panes:** Clean bordered workspace (`BorderType::Rounded`). When split (`Ctrl + \`, `Ctrl + Shift + \`), each pane displays its own title (` <pane#> <filename>[ 🌿] `); the focused pane is highlighted with a blue accent border while inactive panes use a dimmed border.
-- **Dynamic Line-Number Gutter:** Automatically widens as your file grows past 10, 100, 1,000, or 100,000+ lines.
+- **Dynamic Line-Number Gutter & Git Sign Column:** Automatically widens as your file grows past 10, 100, 1,000, or 100,000+ lines. When in-buffer Git markers are enabled inside a repository, a one-cell sign column appears beside the numbers: `+` for added lines, `~` for modified lines, and `_` / `‾` for deleted lines (with a compact `⋯ -N` deletion count). Toggle the column and decorations from the palette (**Toggle Git change markers**).
 - **Active Cursor Line & Reversed Block Cursor:** Highlights the full row containing the cursor and draws the block cursor inside the text layer so modal overlays always cover it cleanly.
-- **Visual Highlights:** Clearly distinguishes selected text (`LightBlue` background) and live search matches (warm yellow highlight with dark text).
+- **Visual Highlights:** Clearly distinguishes selected text (`LightBlue` background), live search matches (warm yellow highlight with dark text), and Git changes (subtle green/blue line tints, brighter inline word-change highlights on modified lines, and deletion hints at the end of the anchor line).
 
 ### C. Dual-Zone Status Bar (Bottom Row)
 - **Left Zone:**
@@ -268,10 +268,10 @@ Promix keeps the screen clean and distraction-free using a three-region layout r
 - **Coalesced Undo / Redo:** `Ctrl + Z` reverts changes and `Ctrl + R` reapplies them, keeping up to `100` Rope snapshots with `500 ms` edit coalescing so fast typing undoes smoothly in logical chunks.
 
 ### Mouse Support
-Mouse capture is active during normal editing (automatically paused while modals or prompts are open):
+Mouse capture stays active; pointer clicks are ignored while modals or prompts are open, while wheel/touchpad scrolling also works in the picker and Git diff viewer:
 - **Left Click:** Places the cursor at the exact character under the pointer (accounting for gutter width, horizontal scroll, tabs, and Unicode cell widths).
 - **Click & Drag:** Creates and extends a text selection across characters and lines.
-- **Scroll Wheel:** Scrolls vertically (`±1` line per tick) and horizontally (`±3` columns per tick).
+- **Scroll Wheel / Touchpad:** Scrolls the editor vertically (`±2` lines per tick) and horizontally (`±4` columns per tick). Inside the file/folder picker it moves the selection (`±2` items per tick); inside the Git diff viewer it scrolls the diff (`±3` lines per tick).
 
 ---
 
@@ -443,7 +443,7 @@ Press **`F3`** (or **`Ctrl + Shift + F`**, or choose **Project search & replace*
 The fuzzy-filtered palette provides access to actions without learning every shortcut:
 - Type or paste to filter; `Up`/`Down` move selection; `Enter` runs the highlighted command; `Esc` closes.
 - Each action row displays a monochrome Unicode icon followed by an arrow marker, for example `[✚][➤ New file]`, and filtering matches the action label.
-- Actions include: **New file, Open file picker, Save, Save As, Save All, Reload from disk, Toggle read-only, Cycle encoding (UTF-8 / BOM / UTF-16), Cycle line ending (LF / CRLF / CR), Toggle preserve permissions, Toggle save backups, Restore backup, Trim trailing whitespace, Toggle line comment, Duplicate line, Move line/selection up, Move line/selection down, Reopen closed tab, Project search & replace, Git status panel, Git diff current file, Git stage current file, Git unstage current file, Git stage all, Git unstage all, Git commit..., Git branches..., Git history..., Git discard current file, Save session, List sessions, Clear saved session, Show keybindings, Quit**, and up to ten **Recent N: <path>** entries.
+- Actions include: **New file, Open file picker, Save, Save As, Save All, Reload from disk, Toggle read-only, Cycle encoding (UTF-8 / BOM / UTF-16), Cycle line ending (LF / CRLF / CR), Toggle preserve permissions, Toggle save backups, Restore backup, Trim trailing whitespace, Toggle line comment, Duplicate line, Move line/selection up, Move line/selection down, Reopen closed tab, Project search & replace, Git status panel, Git diff current file, Toggle Git change markers, Git stage current file, Git unstage current file, Git stage all, Git unstage all, Git commit..., Git branches..., Git history..., Git discard current file, Save session, List sessions, Clear saved session, Show keybindings, Quit**, and up to ten **Recent N: <path>** entries.
 - Git actions are hidden when the workspace is not a Git repository or `git` is unavailable.
 
 ### Editor Polish Shortcuts
@@ -461,6 +461,12 @@ The fuzzy-filtered palette provides access to actions without learning every sho
 Promix integrates with the system **`git` CLI** (no extra Rust dependency) and stays optional: outside a Git repository or when `git` is unavailable, Git status stays hidden and Git palette actions are omitted.
 
 - **Status Bar Awareness:** When the workspace is inside a repository, the right side of the status bar shows `[branch]` when clean or `[branch ±N]` when working-tree changes exist (refreshed on startup, after saves/stages/commits, and periodically every few seconds).
+- **In-Buffer Change Markers (Index Baseline):** Named buffers inside the detected workspace repository automatically show changes directly in the editor against the **Git index** (the staged version, read with `git show :<path>`):
+  - **Gutter signs:** `+` marks added lines, `~` marks modified lines, `_` marks a deletion below the line, and `‾` marks a deletion above the first line. A `⋯ -N` hint at the end of the anchor line shows how many baseline lines were removed there. The sign column takes one extra cell beside the line numbers and is included in mouse hit-testing and horizontal layout.
+  - **Line & word decorations:** Added lines get a subtle green tint and modified lines a blue tint. On modified lines, changed words/tokens get a brighter inline background so you can see exactly what changed without opening a diff. A trailing-newline-only change marks the last line as modified.
+  - **Baselines & exclusions:** Untracked files use an empty baseline, so their lines show as added until staged. Ignored files, binary/NUL data, conflicted (unmerged) paths, UTF-16 blobs, and files over the marker limits clear markers. Staging a file updates the baseline to the index version, so its unstaged markers clear while the Git panel/diff still shows staged vs. HEAD changes.
+  - **Background & bounded:** Diffing runs on a dedicated background worker (`promix-git-diff`) with a `200 ms` edit debounce, at most one in-flight snapshot (active tab first), bounded Patience/Myers line and word diff work (line `MAX_MYERS_D = 512`, word `MAX_WORD_MYERS_D = 64`), and an LRU baseline cache (`64` entries / `64 MiB`). Typing and redraws never wait on Git. Stage/unstage/discard and branch switch/create actions force-invalidate cached baselines (`refresh_git_invalidate()`), while commits, saves, and the periodic Git status poll re-fetch baselines only when the repo root, branch, or staged index entries change (not on worktree-only edits).
+  - **Toggle:** Palette → **Toggle Git change markers** turns the sign column, tints, inline highlights, and deletion hints on or off at runtime (on by default).
 - **Git Status Panel:** Open via the palette (**Git status panel**) or with `Alt + G` / `Ctrl + Shift + G`. It lists porcelain status entries (`M`, `A`, `??`, etc.) with the selected row highlighted:
   - `d` opens a scrollable diff view for the selected file (staged, unstaged, or untracked content; untracked files are shown as added lines, up to 5,000 lines).
   - `s` stages the selected path (`git add -- <path>`); `S` stages all changes (`git add -A`). `u` unstages the selected path (`git reset -q HEAD -- <path>`, falling back to `git rm --cached` on an unborn branch); `U` unstages all changes.
@@ -469,8 +475,8 @@ Promix integrates with the system **`git` CLI** (no extra Rust dependency) and s
   - `b` opens the branches panel: select a branch and press `Enter` to switch, `n` to type a new branch name and create/switch to it, `r` to refresh, `Esc`/`q` to close.
   - `l` opens the commit history panel (up to 100 recent commits): use arrows/`PgUp`/`PgDn`/`Home`/`End` to select, `Enter` to open the commit diff/patch in the diff viewer, `r` to refresh, `Esc`/`q` to close.
   - `r` refreshes status, `Enter` opens the selected file in a tab, `Esc`/`q` closes the panel.
-- **Diff Viewer:** Scroll with `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End`; close with `Esc` or `q`. Staged and unstaged sections are labeled (`=== staged: ... ===`, etc.).
-- **Palette Actions:** **Git status panel**, **Git diff/stage/unstage current file**, **Git stage all**, **Git unstage all**, **Git commit...**, **Git branches...**, **Git history...**, and **Git discard current file** expose the same workflows without opening the panel.
+- **Diff Viewer:** Scroll with `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End`, or the mouse/touchpad wheel (`±3` lines per tick); close with `Esc` or `q`. Staged and unstaged sections are labeled (`=== staged: ... ===`, etc.).
+- **Palette Actions:** **Git status panel**, **Git diff/stage/unstage current file**, **Toggle Git change markers**, **Git stage all**, **Git unstage all**, **Git commit...**, **Git branches...**, **Git history...**, and **Git discard current file** expose the same workflows without opening the panel.
 - **Scope:** Promix shells out to the system `git` CLI for local status, diff, stage/unstage, commit, discard, branch switching/creation, and history browsing. Remote operations (fetch/pull/push), merging, and conflict resolution remain Git CLI/editor tools.
 
 ---
@@ -493,7 +499,7 @@ Just press `Ctrl + S`. Promix opens `[SAVE AS][➤ ...]` on the status bar—typ
 Press `F3` (or choose **Project search & replace** in the palette), type the query, press `Enter` to search, `Tab` to the Replace field, type the replacement, press `Enter`, and confirm with `Enter`/`y`. Toggle case/regex/whole-word with `Ctrl + E` / `Ctrl + R` / `Ctrl + B`.
 
 ### How do I review, stage, and commit my changes?
-Open the palette (`F1` / `Alt + P`) and choose **Git status panel** (or press `Alt + G` / `Ctrl + Shift + G`). Select a file and press `d` to view its diff, `s` to stage it (`S` for all), `u` to unstage it (`U` for all), `x` to discard changes, or `c` to write a commit message and press `Enter`. Press `b` to manage branches and `l` to browse commit history. The branch and `±N` change count appear in the status bar.
+Open the palette (`F1` / `Alt + P`) and choose **Git status panel** (or press `Alt + G` / `Ctrl + Shift + G`). Select a file and press `d` to view its diff, `s` to stage it (`S` for all), `u` to unstage it (`U` for all), `x` to discard changes, or `c` to write a commit message and press `Enter`. Press `b` to manage branches and `l` to browse commit history. The branch and `±N` change count appear in the status bar. While you edit, the editor's Git sign column and inline decorations show buffer changes against the staged version (`+`/`~`/`_`/`‾` and highlighted words); staging a file clears its markers, and **Toggle Git change markers** in the palette hides or shows them.
 
 ### What if another program changes my file?
 Promix detects the external change within about half a second and shows `][EXTERNAL CHANGE][`. Press `r`/`Enter` to reload from disk or `k`/`Esc` to keep your local buffer (which is marked dirty so saving overwrites the disk version).
@@ -605,9 +611,11 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 | Branches panel | `Enter` / `n` / `r` / `Esc` or `q` | Switch / Create new branch / Refresh / Close |
 | History panel | `Enter` / `r` / `Esc` or `q` | View commit diff / Refresh / Close |
 | Diff view | `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End`, `Esc`/`q` | Scroll / close |
+| Diff view | Mouse wheel / touchpad scroll | Scroll diff lines (`±3` lines per tick) |
 | Commit prompt | Type/paste, `Enter`, `Esc` | Enter single-line message / commit staged changes / cancel |
 | Branch prompt | Type/paste, `Enter`, `Esc` | Enter new branch name / create & switch / cancel |
 | Discard prompt | `y`/`Enter`, `n`/`Esc` | Confirm discard / cancel |
+| Palette | Toggle Git change markers | Show or hide editor gutter signs, line tints, inline word highlights, and deletion hints |
 
 ### Fuzzy File Finder (`Ctrl + O`)
 
@@ -617,6 +625,7 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 | `Alt + O` / `Ctrl + D` | Toggle to Folder Browser |
 | `Alt + H` / `Alt + I` | Toggle hidden files / `.gitignore` filtering |
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move selection up / down |
+| Mouse wheel / touchpad scroll | Move selection up / down (`±2` items per tick) |
 | `PgUp` / `PgDn` | Jump 10 items up / down |
 | `Home` / `End` | Jump to first / last matched file |
 | `Ctrl + U` | Clear search filter |
@@ -630,6 +639,7 @@ Press `Ctrl + O`, then press `Alt + O` / `Ctrl + D` to enter `][FIND FOLDER][`. 
 | :--- | :--- |
 | `Type` / `Backspace` / paste | Type path (`~/`, `~\`, `../`, `C:\`) or filter child folders |
 | `Up` / `Down` or `Ctrl + P` / `Ctrl + N` | Move folder selection up / down |
+| Mouse wheel / touchpad scroll | Move folder selection up / down (`±2` items per tick) |
 | `PgUp` / `PgDn` / `Home` / `End` | Jump across folder entries |
 | `Tab` / `→` (Right Arrow) | Step into the highlighted directory (`[⇄]` / `` in the picker UI) |
 | `←` (Left Arrow) | Go up to the parent directory (`[⇄]` in the picker UI) |
@@ -658,6 +668,7 @@ Knowing Promix's exact guardrails helps diagnose almost any surprise quickly:
 | **Bracket matching** | Scans up to `100,000` chars for `()`, `[]`, `{}` |
 | **OSC 52 clipboard** | Up to `100,000` Base64 bytes |
 | **Git history / untracked diff** | Latest `100` commits · first `5,000` lines of untracked files |
+| **In-buffer Git markers** | Index baseline (`git show :<path>`, stdout capped) · `8 MiB` / `400,000` lines per file · `200 ms` edit debounce · background worker (Patience/Myers bounded) · baseline LRU `64` files / `64 MiB` |
 
 ---
 
@@ -722,6 +733,7 @@ Knowing Promix's exact guardrails helps diagnose almost any surprise quickly:
 ### F. Git Panel & Session Issues
 - **No Branch Badge / No Git Actions in Palette:** Ensure `git` is installed on `PATH` and your workspace is inside a Git repository. Promix sets `GIT_TERMINAL_PROMPT=0` so it never hangs on password prompts; run network/credential commands (`fetch`/`pull`/`push`) from your shell.
 - **Invalid Branch Name Rejected:** Promix validates new branch names with `git check-ref-format --branch` and rejects empty names or names starting with `-`.
+- **In-Buffer Git Markers Missing or Stale:** Markers appear only for named files inside the workspace Git repository and compare the buffer to the index (staged version), so staging a file clears its markers. Ignored, binary, UTF-16, conflicted, or oversized/too-many-line files intentionally skip markers. External index edits refresh on the next Git status poll, while Promix Git actions and `r` in the Git panel refresh immediately; use Palette → **Toggle Git change markers** if decorations are hidden.
 - **Accidental Discard (`x` in Git Panel):** Discarding removes working-tree/staged changes and **deletes untracked files** permanently (confirmed first with `y`/`Enter`).
 - **Split Panes or Unsaved Tabs Not Restored on Restart:** Session restore runs when launching Promix on a **directory** (not a specific file) and restores saved named tabs, cursor/scroll positions, and hidden/`.gitignore` flags—it does **not** restore split layouts or lazy/unnamed buffers.
 - **Where Are Sessions & Recent Files Stored? / How Do I Reset?**

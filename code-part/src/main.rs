@@ -16,6 +16,7 @@ use time::OffsetDateTime;
 mod app;
 mod editor;
 mod git;
+mod gitdiff;
 mod state;
 mod storage;
 mod workspace;
@@ -2200,6 +2201,7 @@ enum PaletteAction {
     ProjectSearch,
     GitStatus,
     GitDiff,
+    ToggleGitMarkers,
     GitStage,
     GitUnstage,
     GitCommit,
@@ -2221,6 +2223,7 @@ impl PaletteAction {
             self,
             PaletteAction::GitStatus
                 | PaletteAction::GitDiff
+                | PaletteAction::ToggleGitMarkers
                 | PaletteAction::GitStage
                 | PaletteAction::GitUnstage
                 | PaletteAction::GitCommit
@@ -2447,6 +2450,11 @@ fn build_palette_commands(recent: &[PathBuf], git_available: bool) -> Vec<Palett
         ),
         command("⎇", "Git status panel", PaletteAction::GitStatus),
         command("±", "Git diff current file", PaletteAction::GitDiff),
+        command(
+            "⋮",
+            "Toggle Git change markers",
+            PaletteAction::ToggleGitMarkers,
+        ),
         command("⊕", "Git stage current file", PaletteAction::GitStage),
         command("⊖", "Git unstage current file", PaletteAction::GitUnstage),
         command("⊞", "Git stage all", PaletteAction::GitStageAll),
