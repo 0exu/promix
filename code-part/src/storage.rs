@@ -1,5 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -192,6 +194,10 @@ pub struct LoadedFile {
 pub struct FileStamp {
     pub len: u64,
     pub modified: Option<SystemTime>,
+    #[cfg(unix)]
+    pub dev: u64,
+    #[cfg(unix)]
+    pub ino: u64,
 }
 
 pub fn file_stamp(path: &Path) -> Option<FileStamp> {
@@ -199,10 +205,18 @@ pub fn file_stamp(path: &Path) -> Option<FileStamp> {
     if !meta.is_file() {
         return None;
     }
-    Some(FileStamp {
+    Some(stamp_from_metadata(&meta))
+}
+
+fn stamp_from_metadata(meta: &fs::Metadata) -> FileStamp {
+    FileStamp {
         len: meta.len(),
         modified: meta.modified().ok(),
-    })
+        #[cfg(unix)]
+        dev: meta.dev(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+    }
 }
 
 pub fn load(path: &Path) -> Result<LoadedFile, String> {
@@ -267,12 +281,22 @@ pub fn save(
     line_ending: LineEnding,
     options: SaveOptions,
 ) -> Result<FileStamp, String> {
-    let target = resolve_save_target(path);
-    if target.is_dir() {
-        return Err(format!("{} is a directory", target.display()));
+    // Never follow a final-component symlink while saving. Opening a symlink
+    // resolves it to its real path, so a symlink here means the file was
+    // swapped after it was opened. Refuse instead of overwriting the target.
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!(
+            "refusing to save through symlink: {}",
+            path.display()
+        ));
+    }
+    if path.is_dir() {
+        return Err(format!("{} is a directory", path.display()));
     }
 
-    let parent = target
+    let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
@@ -286,32 +310,23 @@ pub fn save(
         }
     }
 
-    let existing = fs::metadata(&target).ok().filter(|m| m.is_file());
+    let existing = fs::symlink_metadata(path).ok().filter(|m| m.is_file());
     let permissions = existing
         .as_ref()
         .filter(|_| options.preserve_permissions)
         .map(|m| m.permissions());
 
     if options.backup && existing.is_some() {
-        let backup = backup_path(&target);
+        let backup = backup_path(path);
         let _ = fs::remove_file(&backup);
-        fs::copy(&target, &backup)
+        fs::copy(path, &backup)
             .map_err(|e| format!("can't create backup {}: {e}", backup.display()))?;
     }
 
     let encoded = encoding.encode(&line_ending.apply(normalized_text));
-    write_atomic_bytes(&target, &parent, &encoded, permissions)?;
+    write_atomic_bytes(path, &parent, &encoded, permissions)?;
 
-    file_stamp(&target).ok_or_else(|| "saved file has no metadata".to_string())
-}
-
-fn resolve_save_target(path: &Path) -> PathBuf {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-        }
-        _ => path.to_path_buf(),
-    }
+    file_stamp(path).ok_or_else(|| "saved file has no metadata".to_string())
 }
 
 fn write_atomic_bytes(

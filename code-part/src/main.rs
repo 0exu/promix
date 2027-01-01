@@ -22,12 +22,12 @@ mod workspace;
 
 // main libraries for total engine
 use ratatui::DefaultTerminal;
-#[cfg(not(windows))]
-use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
+#[cfg(not(windows))]
+use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 //Ropy entering
@@ -1255,18 +1255,21 @@ fn is_file_read_only(path: &Path) -> bool {
 }
 
 fn load_tab(path: &Path) -> Result<Tab, String> {
-    let loaded =
-        storage::load(path).map_err(|e| format!("[CAN'T OPEN][➤ {}: {e}]", status_path(path)))?;
+    // Resolve symlinks once when opening; saving must never follow a path that
+    // was later swapped for a symlink.
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let loaded = storage::load(&resolved)
+        .map_err(|e| format!("[CAN'T OPEN][➤ {}: {e}]", status_path(path)))?;
     let mut editor = Editor::new(&loaded.text);
-    configure_editor_for_path(&mut editor, path);
-    editor.set_read_only(is_file_read_only(path));
+    configure_editor_for_path(&mut editor, &resolved);
+    editor.set_read_only(is_file_read_only(&resolved));
     Ok(Tab {
         editor,
-        path: Some(path.to_path_buf()),
+        path: Some(resolved.clone()),
         dirty: false,
         encoding: loaded.encoding,
         line_ending: loaded.line_ending,
-        disk_stamp: storage::file_stamp(path),
+        disk_stamp: storage::file_stamp(&resolved),
         new_file: false,
     })
 }
@@ -1420,6 +1423,19 @@ fn tab_index_for_path(tabs: &[Tab], path: &Path) -> Option<usize> {
         tab.path
             .as_deref()
             .is_some_and(|open| same_file(open, path))
+    })
+}
+
+/// Finds a different tab that already has `path` open, so Save As cannot
+/// overwrite the file backing another tab without the user closing it first.
+fn other_tab_index_for_path(tabs: &[Tab], tab_index: usize, path: &Path) -> Option<usize> {
+    tabs.iter().enumerate().find_map(|(index, tab)| {
+        (index != tab_index
+            && tab
+                .path
+                .as_deref()
+                .is_some_and(|open| same_file(open, path)))
+        .then_some(index)
     })
 }
 
@@ -2099,6 +2115,7 @@ fn project_replace_all(
     let mut total_replacements = 0usize;
     let mut errors = Vec::new();
     for path in paths {
+        let path = fs::canonicalize(&path).unwrap_or(path);
         let loaded = match storage::load(&path) {
             Ok(loaded) => loaded,
             Err(err) => {

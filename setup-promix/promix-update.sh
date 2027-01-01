@@ -127,6 +127,12 @@ if [ -n "$TAG" ] && [ "$OLD_VERSION" = "$TAG" ]; then
   exit 0
 fi
 
+if ! [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  say '!' "No valid SHA-256 checksum available; refusing to install unverified binary."
+  exit 1
+fi
+SHA=$(printf '%s' "$SHA" | tr 'A-F' 'a-f')
+
 say + "Downloading Promix $TARGET_VERSION..."
 
 # ---------- download (aria2c preferred) ----------
@@ -184,16 +190,12 @@ if [ "$RC" -ne 0 ] || [ ! -s "$TMP" ]; then
 fi
 
 # ---------- verify ----------
-if [ -n "$SHA" ]; then
-  ACTUAL=$(sha256sum "$TMP" | awk '{print $1}')
-  if [ "$ACTUAL" != "$SHA" ]; then
-    say '!' "Checksum mismatch — download corrupt, old file kept."
-    exit 1
-  fi
-  say + "Checksum OK."
-else
-  say '!' "No checksum available; skipping verification."
+ACTUAL=$(sha256sum "$TMP" | awk '{print $1}')
+if [ "$ACTUAL" != "$SHA" ]; then
+  say '!' "Checksum mismatch — download corrupt, old file kept."
+  exit 1
 fi
+say + "Checksum OK."
 
 MAGIC=$(head -c4 "$TMP" | od -An -tx1 | tr -d ' \n')
 if [ "$MAGIC" != "7f454c46" ]; then

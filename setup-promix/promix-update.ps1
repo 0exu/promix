@@ -339,7 +339,7 @@ if ($null -ne $Release -and $null -ne $Release.assets) {
         $Url = [string]$MatchAsset.browser_download_url
         if ($null -ne $MatchAsset.size) { $TotalSize = [long]$MatchAsset.size }
         if ($null -ne $MatchAsset.digest) {
-            $ExpectedSha = ([string]$MatchAsset.digest) -replace '^sha256:', ''
+            $ExpectedSha = (([string]$MatchAsset.digest) -replace '^sha256:', '').Trim()
         }
     }
 }
@@ -376,6 +376,12 @@ if (-not [string]::IsNullOrWhiteSpace($TargetVersion) -and $InstalledVersion -eq
     return
 }
 
+if ([string]::IsNullOrWhiteSpace($ExpectedSha) -or ($ExpectedSha -notmatch '^[0-9a-fA-F]{64}$')) {
+    Say "!" "No SHA-256 checksum available; refusing to install unverified binary."
+    [Environment]::ExitCode = 1
+    return
+}
+
 $Tmp = [System.IO.Path]::GetTempFileName()
 try {
     Say "+" "Downloading Promix $TargetDisplay..."
@@ -390,17 +396,13 @@ try {
         return
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha)) {
-        $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
-        if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
-            Say "!" "Checksum mismatch - download corrupt, old file kept."
-            [Environment]::ExitCode = 1
-            return
-        }
-        Say "+" "Checksum OK."
-    } else {
-        Say "!" "No checksum available; skipping verification."
+    $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
+    if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
+        Say "!" "Checksum mismatch - download corrupt, old file kept."
+        [Environment]::ExitCode = 1
+        return
     }
+    Say "+" "Checksum OK."
 
     $magic = [System.IO.File]::ReadAllBytes($Tmp)[0..1]
     if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {

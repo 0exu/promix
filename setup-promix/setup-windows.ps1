@@ -288,7 +288,7 @@ try {
             $TotalSize = [long]$MatchAsset.size
         }
         if ($null -ne $MatchAsset.digest) {
-            $ExpectedSha = ([string]$MatchAsset.digest) -replace '^sha256:', ''
+            $ExpectedSha = (([string]$MatchAsset.digest) -replace '^sha256:', '').Trim()
         }
     }
     if ([string]::IsNullOrWhiteSpace($DownloadUrl)) {
@@ -329,6 +329,12 @@ try {
         Say "+" "Already on $TargetVersion; reinstalling the same release."
     }
 
+    if ([string]::IsNullOrWhiteSpace($ExpectedSha) -or ($ExpectedSha -notmatch '^[0-9a-fA-F]{64}$')) {
+        Say "!" "No SHA-256 checksum available; refusing to install unverified binary."
+        [Environment]::ExitCode = 1
+        return
+    }
+
     Say "+" "Downloading Promix $TargetDisplay..."
     $ok = Download-WithProgress -DownloadUrl $DownloadUrl -DestPath $Tmp -KnownTotal $TotalSize -PreferAria2
     if (-not $ok -or -not (Test-Path $Tmp) -or ((Get-Item $Tmp).Length -le 2)) {
@@ -341,17 +347,13 @@ try {
         return
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha)) {
-        $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
-        if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
-            Say "!" "Checksum mismatch, nothing was changed."
-            [Environment]::ExitCode = 1
-            return
-        }
-        Say "+" "Checksum OK."
-    } else {
-        Say "!" "No checksum available; skipping verification."
+    $actualSha = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLowerInvariant()
+    if ($actualSha -ne $ExpectedSha.ToLowerInvariant()) {
+        Say "!" "Checksum mismatch, nothing was changed."
+        [Environment]::ExitCode = 1
+        return
     }
+    Say "+" "Checksum OK."
 
     $magic = [System.IO.File]::ReadAllBytes($Tmp)[0..1]
     if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
@@ -413,7 +415,7 @@ try {
         $UpdatePs1 = Join-Path $Dir "promix-update.ps1"
         $UpdateCmd = Join-Path $Dir "promix-update.cmd"
         Copy-Item -Force -Path $UpdateTmp -Destination $UpdatePs1
-        $CmdBody = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0promix-update.ps1`" %*`r`n"
+        $CmdBody = "@echo off`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0promix-update.ps1`" %*`r`n"
         [System.IO.File]::WriteAllText($UpdateCmd, $CmdBody, [System.Text.Encoding]::ASCII)
         $HaveUpdater = $true
     } else {

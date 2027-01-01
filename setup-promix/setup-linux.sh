@@ -131,6 +131,12 @@ if [ -z "$TAG" ]; then
         sed -n 's#^[Ll]ocation: .*/download/\([^/]*\)/.*#\1#p' | tr -d '\r' | head -n1)
 fi
 
+if ! [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  say '!' "No valid SHA-256 checksum available; refusing to install unverified binary."
+  exit 1
+fi
+SHA=$(printf '%s' "$SHA" | tr 'A-F' 'a-f')
+
 say + "Setting up the place..."
 sudo mkdir -p "$DIR"
 
@@ -158,16 +164,12 @@ if ! download "$URL" "$TMP" "$TOTAL" || [ ! -s "$TMP" ]; then
   exit 1
 fi
 
-if [ -n "$SHA" ]; then
-  ACTUAL=$(sha256sum "$TMP" | awk '{print $1}')
-  if [ "$ACTUAL" != "$SHA" ]; then
-    say '!' "Checksum mismatch, nothing was changed."
-    exit 1
-  fi
-  say + "Checksum OK."
-else
-  say '!' "No checksum available; skipping verification."
+ACTUAL=$(sha256sum "$TMP" | awk '{print $1}')
+if [ "$ACTUAL" != "$SHA" ]; then
+  say '!' "Checksum mismatch, nothing was changed."
+  exit 1
 fi
+say + "Checksum OK."
 
 say + "Installing..."
 sudo install -m 755 "$TMP" "$DIR/$ASSET.new"

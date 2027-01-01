@@ -1446,6 +1446,19 @@ impl App {
                                 self.new_file_input = Some(input);
                                 return;
                             }
+                            if let Some(other) =
+                                other_tab_index_for_path(&self.tabs, active, &target)
+                            {
+                                let error = format!(
+                                    "{} is open in tab {}",
+                                    status_path(&target),
+                                    other + 1
+                                );
+                                self.prompt_error = Some(error.clone());
+                                self.status.set(format!("[SAVE AS][➤ {error}]"));
+                                self.new_file_input = Some(input);
+                                return;
+                            }
                             if target.exists() {
                                 self.save_as = false;
                                 self.overwrite_prompt = Some(OverwritePrompt {
@@ -3032,6 +3045,13 @@ impl App {
     ) -> Result<String, String> {
         if tab_index >= self.tabs.len() {
             return Err("[PROMIX][➤ Save Failed: invalid tab]".to_string());
+        }
+        if save_as && let Some(other) = other_tab_index_for_path(&self.tabs, tab_index, path) {
+            return Err(format!(
+                "[PROMIX][➤ Save Failed: {} is open in tab {}]",
+                status_path(path),
+                other + 1
+            ));
         }
         let opts = self.save_opts();
         let tab = &mut self.tabs[tab_index];
