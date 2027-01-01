@@ -1,6 +1,6 @@
 # Promix User Guide
 
-> **Version:** `v0.4.0-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause
+> **Version:** `v0.4.1-beta` &nbsp;|&nbsp; **Language:** Pure Rust (Edition 2024) &nbsp;|&nbsp; **License:** BSD 3-Clause
 > **Project Owner & Lead Developer:** [Mrinal Pramanick](https://linkedin.com/in/mrinalpramanick) ([@0exu](https://github.com/0exu))  
 > **Documentation Contributor:** Tanu Kumari
 
@@ -81,7 +81,7 @@ curl -fsSL https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup
 ```bash
 promix-update
 ```
-`promix-update` checks `/usr/share/promix/version` (or recovers older versions by matching your installed binary's SHA-256 digest against release assets), prints `Current version` and `Target version` (resolving redirect tags if the GitHub API is rate-limited), and exits early if you are already up to date. When a newer build is available, it downloads via `aria2c` (16 connections) or `curl`, verifies its SHA-256 checksum, atomically swaps `/usr/share/promix/promix`, and refreshes `/usr/share/promix/promix.png` (PNG-verified, removing any legacy `promix.svg`)—if anything fails, your existing binary stays untouched.
+`promix-update` checks `/usr/share/promix/version` (or recovers older versions by matching your installed binary's SHA-256 digest against release assets), prints `Current version` and `Target version` (resolving redirect tags if the GitHub API is rate-limited), and exits early if you are already up to date. Both `setup-linux.sh` and `promix-update.sh` enforce **fail-closed SHA-256 verification**—they refuse to download or install if a valid 64-character SHA-256 digest is unavailable from release metadata. When a newer verified build is available, it downloads via `aria2c` (16 connections) or `curl`, verifies its checksum, atomically swaps `/usr/share/promix/promix`, and refreshes `/usr/share/promix/promix.png` (PNG-verified, removing any legacy `promix.svg`)—if anything fails, your existing binary stays untouched.
 
 **Uninstalling (if needed):**
 ```bash
@@ -109,7 +109,7 @@ irm https://raw.githubusercontent.com/0exu/promix/main/setup-promix/setup-window
 | :--- | :--- | :--- |
 | **Promix Binary** | `%LOCALAPPDATA%\Promix\promix.exe` | Latest stable Windows release (SHA-256 & PE `MZ` verified) |
 | **Version Metadata** | `%LOCALAPPDATA%\Promix\version` | Records installed release tag for `promix-update` |
-| **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Syntax-checked atomic updater usable from CMD & PowerShell |
+| **Updater Scripts** | `%LOCALAPPDATA%\Promix\promix-update.ps1`, `promix-update.cmd` | Syntax-checked atomic updater (`promix-update.cmd` invokes the absolute `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` path) |
 | **User `PATH` Entry** | `%LOCALAPPDATA%\Promix` | Run `promix` and `promix-update` from any directory |
 | **App Icon & Shortcut** | `%LOCALAPPDATA%\Promix\promix.ico`, Start Menu `Promix.lnk` | Launches Promix from the Windows Start Menu with the Promix icon |
 
@@ -170,7 +170,7 @@ Promix checks its first argument to decide your workspace root and whether to op
 
 | Command | Behavior | Best For |
 | :--- | :--- | :--- |
-| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.4.0-beta]` and exits cleanly. | Verifying your installed version in a shell |
+| `promix -v` / `promix --version` | Prints `[🌿][➤ promix 0.4.1-beta]` and exits cleanly. | Verifying your installed version in a shell |
 | `promix` | Uses the current directory as the workspace root and opens the **Fuzzy File Finder**. | Browsing and editing files in your current folder |
 | `promix .` | Same as above: opens the current directory in the **Fuzzy File Finder**. | Quick project-folder entry |
 | `promix <directory>` | Sets `<directory>` as the workspace root and opens the **Fuzzy File Finder** scoped to it (passing a dot-prefixed folder like `promix .config` also enables scanning hidden dotfiles/folders). | Jumping into project or hidden config folders |
@@ -320,11 +320,11 @@ Promix keeps every open file in its own independent tab:
 
 ### Lazy New Files & Workspace Path Containment
 - **`Ctrl + N` / `[NEW FILE]` prompt:** Accepts a filename or nested relative path (e.g., `src/utils/mod.rs`). The tab is created immediately, but **nothing is written to disk** (including missing parent directories) until the first `Ctrl + S`. A file opened from the CLI that does not exist yet uses the same lazy behavior. Status reads `(created on first save)` or `(not on disk yet; save to create)`.
-- **Containment rules:** New-file and `[SAVE AS]` paths must resolve inside the workspace root. Absolute paths, any `..` component, and existing symlinks (or symlinked directories) that resolve outside the workspace root are rejected, with the error shown inline in the prompt. Existing files cannot be overwritten via `Ctrl + N` (use `Ctrl + O` instead); `[SAVE AS]` onto an existing path opens an **`][OVERWRITE FILE][`** confirmation modal (`y`/`Enter` overwrite, `n`/`Esc` cancel).
+- **Containment rules:** New-file and `[SAVE AS]` paths must resolve inside the workspace root. Absolute paths, any `..` component, and existing symlinks (or symlinked directories) that resolve outside the workspace root are rejected, with the error shown inline in the prompt. Existing files cannot be overwritten via `Ctrl + N` (use `Ctrl + O` instead); `[SAVE AS]` refuses to overwrite a file that is already open in another tab (`<path> is open in tab N`), and onto any other existing path opens an **`][OVERWRITE FILE][`** confirmation modal (`y`/`Enter` overwrite, `n`/`Esc` cancel).
 - **Guarded opening:** Loading rejects files larger than `64 MiB`, NUL-containing binary files, and invalid UTF-8/UTF-16 data. A failed open never binds the path to an empty buffer, so saving cannot accidentally overwrite the original file. Supported encodings are **UTF-8**, **UTF-8 BOM**, **UTF-16 LE**, and **UTF-16 BE**; line endings are detected as **LF**, **CRLF**, or **CR** and shown in the status bar.
 
 ### Saving, Backups, Encodings & Read-Only Mode
-- **Atomic Saves (`Ctrl + S`):** Writes the encoded text to a unique temporary file in the target directory, flushes and `fsync`s it, preserves the existing file's permissions when `preserve permissions` is on, then atomically renames it over the target. The directory is synced where supported, and save failures clean up the temporary file.
+- **Atomic Saves (`Ctrl + S`):** Resolves legitimate symlinks once when a file is opened (or during project replace), and refuses to save through a final-component symlink (`symlink_metadata`) if a file is swapped for a symlink after opening. Writes the encoded text to a unique temporary file in the target directory, flushes and `fsync`s it, preserves the existing file's permissions when `preserve permissions` is on, then atomically renames it over the target. On Unix, `FileStamp` tracks `dev`/`ino` in addition to size and mtime so inode/symlink swaps are detected immediately. The directory is synced where supported, and save failures clean up the temporary file.
 - **Backups & Restore:** When saving over an existing file with backups enabled (default), the previous contents are copied to `.<filename>.promix.bak` in the same directory. Use the Command Palette actions **Restore backup** (loads the backup into the active buffer as a dirty change; save to commit it), **Toggle save backups**, and **Toggle preserve permissions**. Toggling backup/permission options is runtime-only and not persisted.
 - **Save All (`Alt + S` / `Ctrl + Shift + S`):** Saves every dirty named tab; if dirty unnamed tabs remain, Promix walks through `[SAVE AS]` for each before finishing. Tabs whose on-disk file changed are reported instead of overwritten.
 - **Encodings & Line Endings:** The status bar shows `[ENCODING|LINE ENDING]` (for example `[UTF-8|LF]`). Cycle encoding (UTF-8 → UTF-8 BOM → UTF-16 LE → UTF-16 BE) and line ending (LF → CRLF → CR) from the palette; both mark the tab dirty and apply on the next save. Changing either is blocked while read-only.
@@ -666,6 +666,7 @@ Knowing Promix's exact guardrails helps diagnose almost any surprise quickly:
 - **Windows Update Says Access Denied / File in Use:** Windows cannot overwrite a running executable. Close every open `promix` terminal window before running `promix-update`.
 - **First Source Build Offline Error:** `cargo build --offline` fails on a fresh machine before crates are cached. Run `cargo build` or `cargo build --release` once online; subsequent builds work with `--offline`.
 - **PowerShell Installer Blocked:** Use the exact `powershell -NoProfile -ExecutionPolicy Bypass` command shown in [Section 2](#option-b-one-command-windows-setup-recommended-on-windows).
+- **`No valid SHA-256 checksum available; refusing to install unverified binary.` (Linux):** Both `setup-linux.sh` and `promix-update.sh` fail closed when the GitHub API is rate-limited or unreachable and no 64-hex-char SHA-256 digest is available. Wait for the API rate limit to reset and retry (nothing on disk was changed).
 
 ---
 
@@ -673,7 +674,8 @@ Knowing Promix's exact guardrails helps diagnose almost any surprise quickly:
 - **`file too large (limit 64 MiB)`:** Promix caps single-file loading at `64 MiB` so the UI thread never freezes. Use a streaming CLI tool (`less`, `rg`, `sed`, `split`) for multi-hundred-MiB logs.
 - **`binary file (contains NUL byte)` or `not valid UTF-8` / `invalid UTF-16`:** Promix refuses binary and unsupported legacy encodings (e.g., Latin-1) without binding the path to an empty buffer, preventing accidental data loss. Convert text files to UTF-8 (or UTF-16 LE/BE with BOM) before opening.
 - **`[READ ONLY]` Blocks Editing or Saving:** Either the file's OS permissions are read-only or you enabled read-only mode. Use **Command Palette (`F1` / `Alt+P`) → Toggle read-only** to unlock the buffer (you still need OS write permission to save).
-- **`[SAVE AS]` Rejects Path (`no '..'`, `absolute paths are not allowed`, `path escapes the workspace root`):** New-file (`Ctrl+N`) and `[SAVE AS]` paths must stay strictly inside the workspace root, and symlinks pointing outside are blocked. Launch Promix on the target directory (or switch root via `Ctrl+O` → `Alt+O` / `Ctrl+D`) to save there.
+- **`[SAVE AS]` Rejects Path (`no '..'`, `absolute paths are not allowed`, `path escapes the workspace root`, `is open in tab N`):** New-file (`Ctrl+N`) and `[SAVE AS]` paths must stay strictly inside the workspace root, symlinks pointing outside are blocked, and `[SAVE AS]` will not overwrite a file currently open in another tab (close that tab first or pick a different name). Launch Promix on the target directory (or switch root via `Ctrl+O` → `Alt+O` / `Ctrl+D`) to save outside the current root.
+- **`refusing to save through symlink`:** A file was replaced with a symlink after you opened it (detected via `symlink_metadata` and Unix `dev`/`ino` file stamps). Promix refuses to overwrite the symlink target—inspect the file on disk before reopening or saving under a different name.
 - **`Save Failed` / Locked File on Windows:** Another process (antivirus, build tool, IDE) may hold a lock on the target file. Promix uses a temporary file and swap-rename on Windows and restores the original file if rename fails. Retry after closing the locking program.
 - **Seeing `.<name>.promix.bak` Files:** These are automatic pre-save backups (restorable via **Palette → Restore backup**). Disable them for the current session with **Palette → Toggle save backups**; consider adding `*.promix.bak` to `.gitignore` if you don't want them tracked.
 - **`[EXTERNAL CHANGE]` Keeps Appearing (or Didn't Appear):** Promix checks disk metadata every `500 ms` while **no modal is open**. Press `r`/`Enter` to reload from disk, or `k`/`Esc` to keep your buffer (which marks it dirty so saving overwrites disk). Press `F5` anytime to reload manually.
